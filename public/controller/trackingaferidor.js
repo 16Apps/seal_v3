@@ -53,6 +53,8 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
     $scope._janelaChecagemSeg = 10;
     // Gordura do campeão (%): desafiante precisa superar a média RSSI do campeão em pelo menos esse %
     $scope._gorduraCampeaoPct = 0;
+    // Prefixos de tag (ex.: C3;AC) — vazio = aceita todas
+    $scope._prefixoTags = '';
     $scope._janelaAtualInicio = null;
     $scope._janelaAtualFimPrevisto = null;
     $scope._segundosRestantes = null;
@@ -82,6 +84,7 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
     var REF_KEY = 'seal_aferidor_referencia';
     var JANELA_KEY = 'seal_aferidor_janela';
     var GORDURA_KEY = 'seal_aferidor_gordura';
+    var PREFIXO_KEY = 'seal_aferidor_prefixo';
 
     function podeAcessar(colaborador) {
         if (!colaborador) return false;
@@ -176,6 +179,11 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
         return GORDURA_KEY + ':' + id;
     }
 
+    function prefixoKey() {
+        var id = ($scope._regConta && $scope._regConta._id) || 'x';
+        return PREFIXO_KEY + ':' + id;
+    }
+
     function carregarJanelaPreferencia() {
         try {
             var n = Number(localStorage.getItem(janelaKey()));
@@ -184,6 +192,10 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
         try {
             var g = Number(localStorage.getItem(gorduraKey()));
             if (Number.isFinite(g) && g >= 0) $scope._gorduraCampeaoPct = g;
+        } catch (e) { /* ignore */ }
+        try {
+            var pref = localStorage.getItem(prefixoKey());
+            if (pref != null) $scope._prefixoTags = String(pref);
         } catch (e) { /* ignore */ }
     }
 
@@ -222,6 +234,41 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
     $scope.onGorduraChange = function () {
         salvarGorduraPreferencia();
     };
+
+    function salvarPrefixoPreferencia() {
+        try {
+            localStorage.setItem(prefixoKey(), String($scope._prefixoTags || '').trim());
+        } catch (e) { /* ignore */ }
+    }
+
+    $scope.onPrefixoChange = function () {
+        salvarPrefixoPreferencia();
+    };
+
+    /**
+     * Lista de prefixos (C3;AC ou C3,AC). Vazio = não filtra.
+     */
+    function listaPrefixosTag() {
+        var raw = String($scope._prefixoTags || '').trim();
+        if (!raw) return [];
+        return raw.split(/[;,]/).map(function (p) {
+            return String(p || '').trim().toUpperCase();
+        }).filter(function (p) { return !!p; });
+    }
+
+    function tagAtendePrefixo(tag) {
+        var prefs = listaPrefixosTag();
+        if (!prefs.length) return true;
+        var t = String(tag || '').trim().toUpperCase();
+        var compact = t.replace(/[^0-9A-F]/g, '');
+        for (var i = 0; i < prefs.length; i++) {
+            var p = prefs[i];
+            var pCompact = p.replace(/[^0-9A-F]/g, '');
+            if (t.indexOf(p) === 0) return true;
+            if (pCompact && compact.indexOf(pCompact) === 0) return true;
+        }
+        return false;
+    }
 
     function gorduraPct() {
         var g = Number($scope._gorduraCampeaoPct);
@@ -1100,8 +1147,9 @@ app.controller('trackingAferidorCtrl', function ($scope, uteisService, $timeout,
 
         var tag = String(leitura.tag || '').trim();
         if (!tag) return;
+        if (!tagAtendePrefixo(tag)) return;
 
-        var idGw = strId(leitura.id_gateway);
+        var idGw = strId(leitura.id_gateway || leitura.id_gateway_leitura);
         var tokem = strId(leitura.tokem);
         var gw = gatewayPorIdOuTokem(idGw, tokem);
         if (!gw) {

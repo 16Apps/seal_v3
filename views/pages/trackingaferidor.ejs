@@ -504,6 +504,16 @@
                      ng-disabled="_disputaStatus === 'running'"
                      title="0 = ignora. Desafiante precisa de pelo menos esse % de vantagem em qtd, média RSSI e melhor RSSI para tirar o campeão.">
             </div>
+            <div>
+              <label class="form-label small text-secondary mb-1 d-block">Prefixo</label>
+              <input type="text"
+                     class="form-control form-control-sm taf-janela-input"
+                     ng-model="_prefixoTags"
+                     ng-change="onPrefixoChange()"
+                     ng-disabled="_disputaStatus === 'running'"
+                     placeholder="C3;AC"
+                     title="Só considera tags que começam com um destes prefixos (separados por ; ou ,). Vazio = todas.">
+            </div>
             <div class="small text-secondary pb-1" ng-if="_disputaStatus === 'running' || _disputaStatus === 'paused'">
               Próxima checagem:
               <strong class="text-info">

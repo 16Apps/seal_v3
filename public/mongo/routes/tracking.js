@@ -927,23 +927,34 @@ module.exports = (app, dbConnection) => {
         };
     }
 
-    /** Envia leitura ao socket assim que o item está validado (antes de aplicar regras/guarda). */
-    async function emitirSocketLeituraDireta(req, gateway, body, dataLeitura, item, tag) {
+    /** Gateway do tokem da leitura (sem resolver tokem_associado). */
+    async function buscarGatewayLeituraBruta(tokem) {
+        const t = String(tokem || '').trim();
+        if (!t) return null;
+        return Gateway.findOne({ tokem: t, ativo: 1 });
+    }
+
+    /**
+     * Socket imediato ao receber a leitura (antes de item, regra e disputa).
+     * Usa o coletor que enviou o tokem, não o primário de tokem_associado.
+     */
+    async function emitirSocketLeituraBruta(req, body, dataLeitura, tag, tokemLeitura, gatewayLeitura) {
         try {
             const io = req.app.get('io');
-            if (!io || !gateway) return;
+            if (!io) return;
+            const gw = gatewayLeitura || null;
             const payloadSocket = Object.assign({}, body || {}, {
                 data_leitura: dataLeitura,
                 via: 'tracking',
                 tag: tag,
-                id_gateway: gateway._id,
-                tokem: gateway.tokem || (body && body.tokem) || '',
-                id_item: item && item._id,
-                item_descricao: item && item.descricao,
+                tokem: tokemLeitura,
+                tokem_leitura: tokemLeitura,
+                id_gateway: gw && gw._id,
+                id_gateway_leitura: gw && gw._id,
                 rssi: body && body.rssi != null ? Number(body.rssi) : body && body.rssi
             });
-            if (gateway._id) io.emit(gateway._id, payloadSocket);
-            if (gateway.id_conta) io.emit(gateway.id_conta, payloadSocket);
+            if (gw && gw._id) io.emit(gw._id, payloadSocket);
+            if (gw && gw.id_conta) io.emit(gw.id_conta, payloadSocket);
         } catch (e) { /* ignore */ }
     }
 
@@ -1196,6 +1207,11 @@ module.exports = (app, dbConnection) => {
         const dataLeitura = parseDataLeituraBrasil(body.data_leitura);
         const rssiNum = Number(body.rssi);
 
+        if (!simular) {
+            const gatewayLeituraBruta = await buscarGatewayLeituraBruta(tokem);
+            await emitirSocketLeituraBruta(req, body, dataLeitura, tag, tokem, gatewayLeituraBruta);
+        }
+
         const gateway = await resolverGatewayPorTokem(tokem);
         if (!gateway) {
             return {
@@ -1227,10 +1243,6 @@ module.exports = (app, dbConnection) => {
                 };
             }
             item = primario;
-        }
-
-        if (!simular) {
-            await emitirSocketLeituraDireta(req, gateway, body, dataLeitura, item, tag);
         }
 
         if (!gateway.id_tracking_regra) {
@@ -1335,7 +1347,7 @@ module.exports = (app, dbConnection) => {
 
             resposta.afericao = afericao;
             resposta.simulado = simular;
-            // Socket da leitura bruta já foi emitido após validar o item (emitirSocketLeituraDireta).
+            // Socket da leitura bruta já foi emitido ao início do processamento (emitirSocketLeituraBruta).
             return resposta;
         }
 
