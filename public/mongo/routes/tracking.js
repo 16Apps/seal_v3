@@ -56,33 +56,85 @@ module.exports = (app, dbConnection) => {
         st.vitorias_candidato_troca = 0;
     }
 
+    function exigenciaVitoriasTroca(regra) {
+        const n = numParam(regra && regra.vitorias_para_troca);
+        if (n <= 0) return 2;
+        return Math.max(1, Math.floor(n));
+    }
+
     /**
-     * Troca de local/gateway só após 2 vitórias consecutivas do mesmo desafiante.
-     * Vitória do gateway/local atual zera o contador.
+     * Troca de local/gateway após N vitórias consecutivas do mesmo desafiante
+     * (N = regra.vitorias_para_troca, default 2). Vitória do atual zera o contador.
      */
-    function registrarVitoriaDesafiante(st, idGatewayVencedor, precisaTroca) {
+    function registrarVitoriaDesafiante(st, idGatewayVencedor, precisaTroca, exigidas) {
+        const need = Math.max(1, numParam(exigidas) || 2);
         if (!precisaTroca) {
             resetConfirmacaoTroca(st);
-            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null };
+            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null, exigidas: need };
         }
         const idWin = strId(idGatewayVencedor);
         if (!idWin) {
-            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null };
+            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null, exigidas: need };
         }
         if (strId(st && st.id_gateway_candidato_troca) !== idWin) {
             if (st) {
                 st.id_gateway_candidato_troca = idWin;
                 st.vitorias_candidato_troca = 1;
             }
-            return { confirmar: false, aguardando: true, vitorias: 1, idCandidato: idWin };
+            if (need <= 1) {
+                resetConfirmacaoTroca(st);
+                return { confirmar: true, aguardando: false, vitorias: 1, idCandidato: idWin, exigidas: need };
+            }
+            return { confirmar: false, aguardando: true, vitorias: 1, idCandidato: idWin, exigidas: need };
         }
         const v = (numParam(st && st.vitorias_candidato_troca) || 0) + 1;
         if (st) st.vitorias_candidato_troca = v;
-        if (v >= 2) {
+        if (v >= need) {
             resetConfirmacaoTroca(st);
-            return { confirmar: true, aguardando: false, vitorias: v, idCandidato: idWin };
+            return { confirmar: true, aguardando: false, vitorias: v, idCandidato: idWin, exigidas: need };
         }
-        return { confirmar: false, aguardando: true, vitorias: v, idCandidato: idWin };
+        return { confirmar: false, aguardando: true, vitorias: v, idCandidato: idWin, exigidas: need };
+    }
+
+    async function carregarRegraGateway(gateway) {
+        if (!gateway || !gateway.id_tracking_regra) return null;
+        return TrackingRegra.findOne({ _id: gateway.id_tracking_regra, ativo: 1 });
+    }
+
+    /**
+     * Vitórias exigidas + se prioridade do vencedor derruba gordura/anti-flap.
+     */
+    async function resolverExigenciaTroca({ regraBase, gatewayVencedor, gatewayCampeao }) {
+        let regraWin = regraBase;
+        if (gatewayVencedor && strId(gatewayVencedor.id_tracking_regra) !== strId(regraBase && regraBase._id)) {
+            const r = await carregarRegraGateway(gatewayVencedor);
+            if (r) regraWin = r;
+        } else if (gatewayVencedor && !regraWin) {
+            regraWin = await carregarRegraGateway(gatewayVencedor);
+        }
+
+        let exigidas = exigenciaVitoriasTroca(regraWin);
+        const prioridadeWin = numParam(regraWin && regraWin.prioridade);
+        let prioridadeCamp = 0;
+        let regraCamp = null;
+        if (gatewayCampeao) {
+            regraCamp = await carregarRegraGateway(gatewayCampeao);
+            prioridadeCamp = numParam(regraCamp && regraCamp.prioridade);
+        }
+
+        const prioridadePrevalece = prioridadeWin > prioridadeCamp;
+        if (prioridadePrevalece) {
+            exigidas = 1;
+        }
+
+        return {
+            regraWin: regraWin,
+            regraCamp: regraCamp,
+            exigidas: exigidas,
+            prioridadeWin: prioridadeWin,
+            prioridadeCamp: prioridadeCamp,
+            prioridadePrevalece: prioridadePrevalece
+        };
     }
 
     function locFromUltimoRegistro(ultimoRegistro) {
@@ -165,7 +217,38 @@ module.exports = (app, dbConnection) => {
             idGatewayCampeao: idCampeaoAntes
         });
 
-        const idCampeaoNovo = idCampeaoPosAvaliacao(st, avaliacao);
+        let avaliacaoFinal = avaliacao;
+        let gatewayAplicar = params.gatewayLeitura;
+        const idWinProv = avaliacao.candidato && avaliacao.candidato.id_gateway;
+        if (idWinProv && strId(idWinProv) !== strId(params.gatewayLeitura && params.gatewayLeitura._id)) {
+            const gwWinProv = await Gateway.findOne({ _id: idWinProv, ativo: 1 });
+            if (gwWinProv) gatewayAplicar = gwWinProv;
+        } else if (avaliacao.candidato && avaliacao.candidato.id_gateway) {
+            const gwCand = await Gateway.findOne({ _id: avaliacao.candidato.id_gateway, ativo: 1 });
+            if (gwCand) gatewayAplicar = gwCand;
+        }
+
+        const exigencia = await resolverExigenciaTroca({
+            regraBase: regra,
+            gatewayVencedor: gatewayAplicar,
+            gatewayCampeao: params.gatewayCampeao
+        });
+
+        // Prioridade maior no desafiante: não deixa gordura bloquear a troca
+        if (
+            !avaliacaoFinal.ok &&
+            avaliacaoFinal.ganhouPorGordura &&
+            avaliacaoFinal.candidato &&
+            exigencia.prioridadePrevalece
+        ) {
+            avaliacaoFinal = Object.assign({}, avaliacaoFinal, {
+                ok: true,
+                ganhouPorGordura: false,
+                motivo: 'Prioridade da regra do desafiante prevalece sobre gordura'
+            });
+        }
+
+        const idCampeaoNovo = idCampeaoPosAvaliacao(st, avaliacaoFinal);
         if (idCampeaoNovo) st.id_gateway_campeao = idCampeaoNovo;
 
         const janelaSeg = numParam(regra && regra.janela_analise);
@@ -173,18 +256,19 @@ module.exports = (app, dbConnection) => {
 
         const resultado = {
             fechou: true,
-            avaliacao: avaliacao,
+            avaliacao: avaliacaoFinal,
             applied: false,
             aplicado: null,
-            pending: !avaliacao.ok,
-            janela_fechada: { inicio: janelaIni, fim: janelaFim, leituras: leiturasJanela.length }
+            pending: !avaliacaoFinal.ok,
+            janela_fechada: { inicio: janelaIni, fim: janelaFim, leituras: leiturasJanela.length },
+            exigencia_troca: exigencia
         };
 
-        if (!avaliacao.ok || !avaliacao.candidato) {
+        if (!avaliacaoFinal.ok || !avaliacaoFinal.candidato) {
             return resultado;
         }
 
-        const amostraWin = avaliacao.candidato.amostra;
+        const amostraWin = avaliacaoFinal.candidato.amostra;
         const locVencedor = {
             id_nivel_loc1: (amostraWin && amostraWin.id_nivel_loc1) || '',
             id_nivel_loc2: (amostraWin && amostraWin.id_nivel_loc2) || '',
@@ -196,20 +280,24 @@ module.exports = (app, dbConnection) => {
             id_nivel_loc4_final: (amostraWin && amostraWin.id_nivel_loc4_final) || ''
         };
 
-        let gatewayAplicar = params.gatewayLeitura;
-        const idWin = avaliacao.candidato.id_gateway;
-        if (idWin && strId(idWin) !== strId(params.gatewayLeitura && params.gatewayLeitura._id)) {
+        const idWin = avaliacaoFinal.candidato.id_gateway;
+        if (idWin && strId(idWin) !== strId(gatewayAplicar && gatewayAplicar._id)) {
             const gwWin = await Gateway.findOne({ _id: idWin, ativo: 1 });
             if (gwWin) gatewayAplicar = gwWin;
         }
 
         const dataLeitura = params.dataLeitura || new Date(janelaFim);
+        const toleranciaSegRegra = numParam(
+            (exigencia.regraWin && exigencia.regraWin.tolerancia_sem_leitura) != null
+                ? exigencia.regraWin.tolerancia_sem_leitura
+                : (regra && regra.tolerancia_sem_leitura)
+        );
         const tol = resolverToleranciaVencedor({
             ultimoRegistro: params.ultimoRegistro,
             gatewayVencedorId: gatewayAplicar._id,
             locVencedor: locVencedor,
             dataLeitura: dataLeitura,
-            toleranciaSeg: numParam(regra && regra.tolerancia_sem_leitura)
+            toleranciaSeg: toleranciaSegRegra
         });
 
         if (tol.soPermanencia) {
@@ -235,9 +323,14 @@ module.exports = (app, dbConnection) => {
         }
 
         const precisaTroca = !!(tol.trocaLocal || tol.trocaGateway);
-        const confTroca = registrarVitoriaDesafiante(st, gatewayAplicar._id, precisaTroca);
+        const confTroca = registrarVitoriaDesafiante(
+            st,
+            gatewayAplicar._id,
+            precisaTroca,
+            exigencia.exigidas
+        );
 
-        // 1ª vitória de outro gateway/local: mantém permanência no registro atual (anti-flap)
+        // Vitórias insuficientes: mantém permanência no registro atual (anti-flap)
         if (precisaTroca && confTroca.aguardando) {
             const locAtual = locFromUltimoRegistro(params.ultimoRegistro);
             let gatewayAtual = params.gatewayCampeao;
@@ -249,7 +342,7 @@ module.exports = (app, dbConnection) => {
             if (!gatewayAtual) gatewayAtual = params.gatewayLeitura;
 
             const msgAguarda =
-                `Troca pendente (${confTroca.vitorias}/2 vitórias do desafiante); permanência no registro atual`;
+                `Troca pendente (${confTroca.vitorias}/${confTroca.exigidas} vitórias do desafiante); permanência no registro atual`;
 
             if (!simular && params.ultimoRegistro && gatewayAtual) {
                 resultado.aplicado = await atualizarPermanencia({
@@ -524,6 +617,8 @@ module.exports = (app, dbConnection) => {
             gordura_percentual: numParam(regra.gordura_percentual),
             minima_rssi: numParam(regra.minima_rssi),
             tolerancia_sem_leitura: numParam(regra.tolerancia_sem_leitura),
+            vitorias_para_troca: exigenciaVitoriasTroca(regra),
+            prioridade: numParam(regra.prioridade),
             ativo: regra.ativo
         };
     }
@@ -1598,7 +1693,17 @@ module.exports = (app, dbConnection) => {
             }
 
             const precisaTroca = !!(tol.trocaLocal || tol.trocaGateway);
-            const confTroca = registrarVitoriaDesafiante(stSemJanela, gateway._id, precisaTroca);
+            const exigenciaSemJanela = await resolverExigenciaTroca({
+                regraBase: regraDisputa,
+                gatewayVencedor: gateway,
+                gatewayCampeao: gatewayCampeao
+            });
+            const confTroca = registrarVitoriaDesafiante(
+                stSemJanela,
+                gateway._id,
+                precisaTroca,
+                exigenciaSemJanela.exigidas
+            );
 
             if (precisaTroca && confTroca.aguardando) {
                 const locAtual = locFromUltimoRegistro(ultimoRegistro);
@@ -1611,7 +1716,7 @@ module.exports = (app, dbConnection) => {
                 if (!gatewayAtual) gatewayAtual = gateway;
 
                 const msgAguarda =
-                    `Troca pendente (${confTroca.vitorias}/2 vitórias do desafiante); permanência no registro atual`;
+                    `Troca pendente (${confTroca.vitorias}/${confTroca.exigidas} vitórias do desafiante); permanência no registro atual`;
 
                 let aplicado = {
                     retorno: msgAguarda,

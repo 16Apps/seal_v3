@@ -55,7 +55,9 @@ app.component('trackingregra', {
           janela_analise: 0,
           gordura_percentual: 0,
           minima_rssi: 0,
-          tolerancia_sem_leitura: 0
+          tolerancia_sem_leitura: 0,
+          vitorias_para_troca: 2,
+          prioridade: 0
         };
       } else {
         $ctrl._editRegra = angular.copy(reg);
@@ -64,6 +66,8 @@ app.component('trackingregra', {
         $ctrl._editRegra.gordura_percentual = num($ctrl._editRegra.gordura_percentual, 0);
         $ctrl._editRegra.minima_rssi = num($ctrl._editRegra.minima_rssi, 0);
         $ctrl._editRegra.tolerancia_sem_leitura = num($ctrl._editRegra.tolerancia_sem_leitura, 0);
+        $ctrl._editRegra.vitorias_para_troca = num($ctrl._editRegra.vitorias_para_troca, 2) || 2;
+        $ctrl._editRegra.prioridade = num($ctrl._editRegra.prioridade, 0);
       }
     };
 
@@ -124,6 +128,8 @@ app.component('trackingregra', {
       payload.gordura_percentual = num(payload.gordura_percentual, 0);
       payload.minima_rssi = num(payload.minima_rssi, 0);
       payload.tolerancia_sem_leitura = num(payload.tolerancia_sem_leitura, 0);
+      payload.vitorias_para_troca = Math.max(1, num(payload.vitorias_para_troca, 2) || 2);
+      payload.prioridade = num(payload.prioridade, 0);
       payload.id_conta = payload.id_conta || $ctrl._regConta._id;
       ['leituras_minima', 'diferenca_rssi', 'confirmacoes_consecutivas', 'tempo_minimo_local'].forEach(function (k) {
         delete payload[k];

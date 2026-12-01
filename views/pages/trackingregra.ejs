@@ -75,6 +75,20 @@
                             'bi-caret-down-fill': sortField=='tolerancia_sem_leitura' && sortReverse
                           }"></i>
                         </th>
+                        <th class="sortable" ng-click="sortBy('vitorias_para_troca')">
+                          Vitórias
+                          <i class="bi" ng-class="{
+                            'bi-caret-up-fill': sortField=='vitorias_para_troca' && !sortReverse,
+                            'bi-caret-down-fill': sortField=='vitorias_para_troca' && sortReverse
+                          }"></i>
+                        </th>
+                        <th class="sortable" ng-click="sortBy('prioridade')">
+                          Prioridade
+                          <i class="bi" ng-class="{
+                            'bi-caret-up-fill': sortField=='prioridade' && !sortReverse,
+                            'bi-caret-down-fill': sortField=='prioridade' && sortReverse
+                          }"></i>
+                        </th>
                         <th class="sortable" ng-click="sortBy('ativo')">
                           Ativo
                           <i class="bi" ng-class="{
@@ -92,6 +106,8 @@
                         <td>{{ item.gordura_percentual }}</td>
                         <td>{{ item.minima_rssi }}</td>
                         <td>{{ item.tolerancia_sem_leitura }}</td>
+                        <td>{{ item.vitorias_para_troca != null ? item.vitorias_para_troca : 2 }}</td>
+                        <td>{{ item.prioridade != null ? item.prioridade : 0 }}</td>
                         <td>
                           <span class="badge" ng-class="item.ativo == 1 ? 'bg-success' : 'bg-secondary'">
                             {{ item.ativo == 1 ? 'Sim' : 'Não' }}

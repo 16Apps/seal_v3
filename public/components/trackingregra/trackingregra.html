@@ -93,6 +93,20 @@
                                                         title="0 = ignora. Dentro do tempo: atualiza data_permanecia; outro gateway é ignorado.">
                                                     <small class="text-secondary">0 = ignora. Mesmo local atualiza permanência; outro gateway espera.</small>
                                                 </div>
+                                                <div class="col-md-6 mb-3">
+                                                    <label class="form-label">Vitórias para troca</label>
+                                                    <input ng-model="$ctrl._editRegra.vitorias_para_troca"
+                                                        type="number" class="form-control" min="1" step="1"
+                                                        title="Quantas vitórias consecutivas de janela para endereçar (2 = anti-flap; 1 = passagem rápida).">
+                                                    <small class="text-secondary">1 = endereça na 1ª vitória (portal rápido). 2 = confirmação anti-flap (padrão).</small>
+                                                </div>
+                                                <div class="col-md-6 mb-3">
+                                                    <label class="form-label">Prioridade</label>
+                                                    <input ng-model="$ctrl._editRegra.prioridade"
+                                                        type="number" class="form-control" min="0" step="1"
+                                                        title="Se maior que a do campeão atual, prevalece: 1 vitória e ignora gordura.">
+                                                    <small class="text-secondary">0 = normal. Maior que a regra do campeão → prevalece na disputa (útil em portal).</small>
+                                                </div>
                                             </div>
 
                                         </div>
