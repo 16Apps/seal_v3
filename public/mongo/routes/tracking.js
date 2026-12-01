@@ -36,10 +36,67 @@ module.exports = (app, dbConnection) => {
                 janela_fim: null,
                 leituras: [],
                 id_gateway_campeao: null,
-                id_tracking_regra: null
+                id_tracking_regra: null,
+                // Troca de endereço/gateway: exige 2 vitórias consecutivas do mesmo desafiante
+                id_gateway_candidato_troca: null,
+                vitorias_candidato_troca: 0
             });
         }
         return disputaMemoria.get(k);
+    }
+
+    function resetConfirmacaoTroca(st) {
+        if (!st) return;
+        st.id_gateway_candidato_troca = null;
+        st.vitorias_candidato_troca = 0;
+    }
+
+    /**
+     * Troca de local/gateway só após 2 vitórias consecutivas do mesmo desafiante.
+     * Vitória do gateway/local atual zera o contador.
+     */
+    function registrarVitoriaDesafiante(st, idGatewayVencedor, precisaTroca) {
+        if (!precisaTroca) {
+            resetConfirmacaoTroca(st);
+            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null };
+        }
+        const idWin = strId(idGatewayVencedor);
+        if (!idWin) {
+            return { confirmar: true, aguardando: false, vitorias: 0, idCandidato: null };
+        }
+        if (strId(st && st.id_gateway_candidato_troca) !== idWin) {
+            if (st) {
+                st.id_gateway_candidato_troca = idWin;
+                st.vitorias_candidato_troca = 1;
+            }
+            return { confirmar: false, aguardando: true, vitorias: 1, idCandidato: idWin };
+        }
+        const v = (numParam(st && st.vitorias_candidato_troca) || 0) + 1;
+        if (st) st.vitorias_candidato_troca = v;
+        if (v >= 2) {
+            resetConfirmacaoTroca(st);
+            return { confirmar: true, aguardando: false, vitorias: v, idCandidato: idWin };
+        }
+        return { confirmar: false, aguardando: true, vitorias: v, idCandidato: idWin };
+    }
+
+    function locFromUltimoRegistro(ultimoRegistro) {
+        if (!ultimoRegistro) {
+            return {
+                id_nivel_loc1: '', id_nivel_loc2: '', id_nivel_loc3: '', id_nivel_loc4: '',
+                id_nivel_loc1_final: '', id_nivel_loc2_final: '', id_nivel_loc3_final: '', id_nivel_loc4_final: ''
+            };
+        }
+        return {
+            id_nivel_loc1: ultimoRegistro.id_nivel_loc1 || '',
+            id_nivel_loc2: ultimoRegistro.id_nivel_loc2 || '',
+            id_nivel_loc3: ultimoRegistro.id_nivel_loc3 || '',
+            id_nivel_loc4: ultimoRegistro.id_nivel_loc4 || '',
+            id_nivel_loc1_final: ultimoRegistro.id_nivel_loc1_final || '',
+            id_nivel_loc2_final: ultimoRegistro.id_nivel_loc2_final || '',
+            id_nivel_loc3_final: ultimoRegistro.id_nivel_loc3_final || '',
+            id_nivel_loc4_final: ultimoRegistro.id_nivel_loc4_final || ''
+        };
     }
 
     function abrirJanelaEstado(st, inicio, janelaSeg) {
@@ -151,6 +208,7 @@ module.exports = (app, dbConnection) => {
         });
 
         if (tol.soPermanencia) {
+            resetConfirmacaoTroca(st);
             if (!simular) {
                 resultado.aplicado = await atualizarPermanencia({
                     gateway: gatewayAplicar,
@@ -167,6 +225,52 @@ module.exports = (app, dbConnection) => {
             resultado.applied = !simular;
             resultado.permanence = true;
             resultado.gatewayAplicar = gatewayAplicar;
+            resultado.tolerancia = tol;
+            return resultado;
+        }
+
+        const precisaTroca = !!(tol.trocaLocal || tol.trocaGateway);
+        const confTroca = registrarVitoriaDesafiante(st, gatewayAplicar._id, precisaTroca);
+
+        // 1ª vitória de outro gateway/local: mantém permanência no registro atual (anti-flap)
+        if (precisaTroca && confTroca.aguardando) {
+            const locAtual = locFromUltimoRegistro(params.ultimoRegistro);
+            let gatewayAtual = params.gatewayCampeao;
+            if (!gatewayAtual || strId(gatewayAtual._id) !== strId(params.ultimoRegistro && params.ultimoRegistro.id_gateway)) {
+                if (params.ultimoRegistro && params.ultimoRegistro.id_gateway) {
+                    gatewayAtual = await Gateway.findOne({ _id: params.ultimoRegistro.id_gateway, ativo: 1 });
+                }
+            }
+            if (!gatewayAtual) gatewayAtual = params.gatewayLeitura;
+
+            const msgAguarda =
+                `Troca pendente (${confTroca.vitorias}/2 vitórias do desafiante); permanência no registro atual`;
+
+            if (!simular && params.ultimoRegistro && gatewayAtual) {
+                resultado.aplicado = await atualizarPermanencia({
+                    gateway: gatewayAtual,
+                    item: params.item,
+                    tag: params.tag,
+                    loc: locAtual,
+                    leitura: amostraWin || params.leituraDoc,
+                    dataLeitura: dataLeitura,
+                    ultimoRegistro: params.ultimoRegistro
+                });
+                resultado.aplicado.retorno = msgAguarda;
+            } else {
+                resultado.aplicado = {
+                    retorno: msgAguarda,
+                    status: 'permanencia',
+                    registro: params.ultimoRegistro,
+                    novo: false
+                };
+            }
+            resultado.applied = !simular;
+            resultado.permanence = true;
+            resultado.troca_pendente = true;
+            resultado.confirmacao_troca = confTroca;
+            resultado.gatewayAplicar = gatewayAtual;
+            resultado.tolerancia = tol;
             return resultado;
         }
 
@@ -189,6 +293,7 @@ module.exports = (app, dbConnection) => {
         resultado.ciclo = !!(resultado.aplicado && resultado.aplicado.ciclo);
         resultado.gatewayAplicar = gatewayAplicar;
         resultado.tolerancia = tol;
+        resultado.confirmacao_troca = confTroca;
         return resultado;
     }
 
@@ -1437,8 +1542,11 @@ module.exports = (app, dbConnection) => {
             }
         }
 
-        // Sem janela → aplica direto
+        // Sem janela → aplica direto (com confirmação de 2 vitórias em troca)
         if (janelaSeg <= 0) {
+            const stSemJanela = obterEstadoDisputa(gateway.id_conta, tag);
+            stSemJanela.id_tracking_regra = regraDisputa._id;
+
             const tol = resolverToleranciaVencedor({
                 ultimoRegistro,
                 gatewayVencedorId: gateway._id,
@@ -1448,6 +1556,7 @@ module.exports = (app, dbConnection) => {
             });
 
             if (tol.soPermanencia) {
+                resetConfirmacaoTroca(stSemJanela);
                 let aplicado = { retorno: 'Permanência (simulado)', status: 'permanencia', registro: ultimoRegistro };
                 if (!simular) {
                     aplicado = await atualizarPermanencia({
@@ -1460,6 +1569,61 @@ module.exports = (app, dbConnection) => {
                     applied: !simular,
                     permanence: true,
                     message: simular ? 'Simulação: permanência' : aplicado.retorno,
+                    status: aplicado.status,
+                    gap_segundos: tol.gap,
+                    tolerancia_segundos: toleranciaSeg,
+                    id_registro: aplicado.registro && aplicado.registro._id,
+                    regra: resumoRegra(regraDisputa),
+                    tag, tokem
+                }, {
+                    tolerancia: tol,
+                    gatewayCandidato: gateway
+                });
+            }
+
+            const precisaTroca = !!(tol.trocaLocal || tol.trocaGateway);
+            const confTroca = registrarVitoriaDesafiante(stSemJanela, gateway._id, precisaTroca);
+
+            if (precisaTroca && confTroca.aguardando) {
+                const locAtual = locFromUltimoRegistro(ultimoRegistro);
+                let gatewayAtual = gatewayCampeao;
+                if (!gatewayAtual || strId(gatewayAtual._id) !== strId(ultimoRegistro && ultimoRegistro.id_gateway)) {
+                    if (ultimoRegistro && ultimoRegistro.id_gateway) {
+                        gatewayAtual = await Gateway.findOne({ _id: ultimoRegistro.id_gateway, ativo: 1 });
+                    }
+                }
+                if (!gatewayAtual) gatewayAtual = gateway;
+
+                const msgAguarda =
+                    `Troca pendente (${confTroca.vitorias}/2 vitórias do desafiante); permanência no registro atual`;
+
+                let aplicado = {
+                    retorno: msgAguarda,
+                    status: 'permanencia',
+                    registro: ultimoRegistro,
+                    novo: false
+                };
+                if (!simular && ultimoRegistro && gatewayAtual) {
+                    aplicado = await atualizarPermanencia({
+                        gateway: gatewayAtual,
+                        item,
+                        tag,
+                        loc: locAtual,
+                        leitura: leituraDoc,
+                        dataLeitura,
+                        ultimoRegistro
+                    });
+                    aplicado.retorno = msgAguarda;
+                }
+
+                return finalizar({
+                    success: true,
+                    ignored: false,
+                    applied: !simular,
+                    permanence: true,
+                    troca_pendente: true,
+                    confirmacao_troca: confTroca,
+                    message: simular ? 'Simulação: ' + msgAguarda : aplicado.retorno,
                     status: aplicado.status,
                     gap_segundos: tol.gap,
                     tolerancia_segundos: toleranciaSeg,
@@ -1486,6 +1650,7 @@ module.exports = (app, dbConnection) => {
                 ignored: false,
                 applied: !simular,
                 ciclo: !!aplicado.ciclo,
+                confirmacao_troca: confTroca,
                 message: simular ? 'Simulação: aplicaria localização' : aplicado.retorno,
                 status: aplicado.status,
                 gap_segundos: tol.gap,

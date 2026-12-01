@@ -11,7 +11,7 @@ const subscriptionKey = 'af737391526e49e8adb171ba54f57b06';
 
 // const url_sepioo_seal = 'http://localhost:3000'
 // const url_sepioo_seal  = 'https://connectiot-app.azurewebsites.net'
-const url_sepioo_seal = 'https://sealv3-production.up.railway.app'
+const url_sepioo_seal = 'https://sealsw.com'
 
 // Função para gerar valor aleatório com 5 dígitos (letras e números em maiúsculo)
 function gerarIdDocAleatorio() {
@@ -38,7 +38,7 @@ app.post('/x_vw/sepioo/pdi', async (req, res) => {
 
 app.post('/x_vw/sepioo/button', async (req, res) => {
 
-  let id_conta = "b53740dd-8470";
+  let id_conta = "1822199f-ac49";
 
   const conta = await Conta.findById(id_conta);
   let itemEncontrado = null;
@@ -165,15 +165,17 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
     const alteraDisplay = async (pdiObj, textStatus) => {
       const cf = pdiObj.customFields || {};
       const payloadDisplay = {
-        objectId: pdiObj.objectId,
-        deviceIds: [pdiObj.objectId],
+        objectId: pdiObj.objectId[0],
+        deviceIds: [pdiObj.objectId[0]],
         customFields: {
           SEQUENCE: cf.SEQUENCE,
-          PARTNUMBER: cf.PARTNUMBER,
+          PARTNUMBER:  cf.PARTNUMBER,
           INSERTION: cf.INSERTION,
           STATUS: textStatus
         }
       };
+
+      console.log('payloadDisplay', payloadDisplay);
       const responseDisplay = await axios.post(url_sepioo_seal + '/sepioo/object', payloadDisplay, {
         headers: {
           'Content-Type': 'application/json',
@@ -204,37 +206,53 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       // Ainda consulta Sepioo do PDI clicado para alterar display
       let responseObjectDisplay = null;
       try {
+      
+        console.log(url_sepioo_seal + '/sepioo/object/' + id_pdi)
+
         responseObjectDisplay = await axios.get(url_sepioo_seal + '/sepioo/object/' + id_pdi, {
           headers: {
             'Content-Type': 'application/json',
             'Ocp-Apim-Subscription-Key': subscriptionKey
           }
         });
-      } catch (e) { /* display opcional */ }
+      } catch (e) { 
+        console.log('error', e);
+       }
 
-      const pdiClicado = {
-        objectId: id_pdi,
-        customFields: responseObjectDisplay?.data?.customFields || {},
-        id_item: itemEncontrado._id,
-        localizacao_correta: false,
-        checkSequenciamento: 'loc incorreta'
-      };
-      if (responseObjectDisplay?.data) {
-        await alteraDisplay(pdiClicado, 'LOC_INCORRETO');
-        try { await acionaLed(id_pdi, 'RED'); } catch (e) { /* ignore */ }
-        setTimeout(async () => {
-          await alteraDisplay(pdiClicado, 'AGUARDANDO');
-        }, 10000);
-      }
 
-      return res.json({
-        ok: false,
-        error: 'LOC_INCORRETO',
-        data: itemEncontrado.vinculos_device,
-        objectsPDI: [pdiClicado],
-        itensNoLocal: (itensNoLocal || []).map((i) => i._id),
-        itensSequencia: itensSequencia.map((i) => i._id)
-      });
+      console.log('responseObjectDisplay22', responseObjectDisplay.data);
+      
+      try {
+        const pdiClicado = {
+          objectId: id_pdi,
+          customFields: responseObjectDisplay?.data?.customFields || {},
+          id_item: itemEncontrado._id,
+          localizacao_correta: false,
+          checkSequenciamento: 'loc incorreta'
+        };
+
+        console.log('pdiClicado', pdiClicado);
+        if (responseObjectDisplay?.data) {
+          await alteraDisplay(pdiClicado, 'LOC_INCORRETO');
+          try { await acionaLed(id_pdi, 'RED'); } catch (e) { /* ignore */ }
+          setTimeout(async () => {
+            await alteraDisplay(pdiClicado, 'AGUARDANDO');
+          }, 10000);
+        }
+
+        return res.json({
+          ok: false,
+          error: 'LOC_INCORRETO',
+          data: itemEncontrado.vinculos_device,
+          objectsPDI: [pdiClicado],
+          itensNoLocal: (itensNoLocal || []).map((i) => i._id),
+          itensSequencia: itensSequencia.map((i) => i._id)
+        });
+
+      } catch (e) {
+        console.log('errorresponseObjectDisplay22', e);
+      } 
+
     }
 
     console.log('vinculo', itensSequencia);
@@ -245,8 +263,10 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
 
         if (!vinculo || !vinculo.id_mac) continue;
 
+        console.log(url_sepioo_seal + '/sepioo/object/' + vinculo.id_mac)
+
         const responseObjectDisplay = await axios.get(
-          url_sepioo_seal + '/sepioo/object/' + vinculo.id_mac,
+     
           {
             headers: {
               'Content-Type': 'application/json',
@@ -254,6 +274,8 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
             }
           }
         );
+
+        console.log('responseObjectDisplay', responseObjectDisplay.data);
 
         const cf = responseObjectDisplay.data?.customFields || {};
         const sequenceRaw = cf.SEQUENCE;
@@ -278,6 +300,8 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         });
       }
     };
+
+    console.log('_objectsPDI', _objectsPDI);
 
     // Menor → maior (ex.: 920-943 antes de 925-953)
     _objectsPDI.sort((a, b) => a.sequenceNumero - b.sequenceNumero);
