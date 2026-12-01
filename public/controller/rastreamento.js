@@ -82,9 +82,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     function idCategoriaRegistro(reg) {
         if (!reg) return '';
         var itemOk = itemContaFromReg(reg);
-        return strId(reg.id_categoria)
-            || strId(itemOk && itemOk.id_categoria)
-            || strId(reg.id_item && itemPertenceContaAtual(reg.id_item) && reg.id_item.id_categoria);
+        return strId(reg.id_categoria) || strId(itemOk && itemOk.id_categoria);
     }
 
     function fluxoParaTag(fluxos, reg) {
@@ -185,33 +183,31 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     function itemPertenceContaAtual(item) {
         if (!item || typeof item !== 'object') return false;
         var idConta = strId($scope._regConta && $scope._regConta._id);
-        if (!idConta) return true;
+        if (!idConta) return false;
         var idItemConta = strId(item.id_conta);
-        if (!idItemConta) return true;
+        // Sem id_conta no populate → não confiar (pode ser item de outra conta)
+        if (!idItemConta) return false;
         return idItemConta === idConta;
     }
 
-    /** Prefere item da conta (mapa); ignora populate cruzado de outra conta. */
+    /** Só usa item da conta (mapa por tag). Nunca confia em populate cruzado. */
     function itemContaFromReg(reg) {
         if (!reg) return null;
         var key = normalizarTagKey(reg.tag);
-        if (key && $scope._itensPorTag[key]) return $scope._itensPorTag[key];
-
-        var item = reg.id_item;
-        if (item && typeof item === 'object' && itemPertenceContaAtual(item)) return item;
+        if (key && $scope._itensPorTag[key] && itemPertenceContaAtual($scope._itensPorTag[key])) {
+            return $scope._itensPorTag[key];
+        }
         return null;
     }
 
     /**
-     * Carrega itens da conta logada para as tags dos registros
-     * (corrige título/SEQUENCE quando registro.id_item aponta outra conta).
+     * Carrega itens da conta logada e indexa pelas tags presentes nos registros.
+     * Uma query por conta (match no cliente) — evita falha do filtro tag com ":" e item de outra conta.
      */
     function sincronizarItensPorTag(regs) {
         var idConta = strId($scope._regConta && $scope._regConta._id);
-        if (!idConta) {
-            $scope._itensPorTag = {};
-            return Promise.resolve();
-        }
+        $scope._itensPorTag = {};
+        if (!idConta) return Promise.resolve();
 
         var tagsMap = {};
         (regs || []).forEach(function (r) {
@@ -219,32 +215,25 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
             if (!t || t === 'SENSOR') return;
             tagsMap[t] = true;
         });
-        var tags = Object.keys(tagsMap);
-        $scope._itensPorTag = {};
-        if (!tags.length) return Promise.resolve();
+        if (!Object.keys(tagsMap).length) return Promise.resolve();
 
-        var jobs = tags.map(function (tag) {
-            var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
-                + '&tag=' + encodeURIComponent(tag)
-                + '&limit=5';
-            return uteisService.getBase(url)
-                .then(function (res) {
-                    var arr = Array.isArray(res) ? res : (res && res._id ? [res] : []);
-                    var escolhido = null;
-                    for (var i = 0; i < arr.length; i++) {
-                        if (itemPertenceContaAtual(arr[i])) {
-                            escolhido = arr[i];
-                            break;
-                        }
-                    }
-                    if (escolhido) {
-                        $scope._itensPorTag[normalizarTagKey(escolhido.tag || tag)] = escolhido;
-                    }
-                })
-                .catch(function () { /* ignore tag */ });
-        });
+        var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
+            + '&_sort=descricao&limit=5000';
 
-        return Promise.all(jobs);
+        return uteisService.getBase(url)
+            .then(function (res) {
+                var arr = Array.isArray(res) ? res : [];
+                arr.forEach(function (it) {
+                    if (!itemPertenceContaAtual(it)) return;
+                    var k = normalizarTagKey(it.tag);
+                    if (!k || !tagsMap[k]) return;
+                    // Primeiro match por tag; não sobrescreve se já houver
+                    if (!$scope._itensPorTag[k]) $scope._itensPorTag[k] = it;
+                });
+            })
+            .catch(function () {
+                $scope._itensPorTag = {};
+            });
     }
 
     function tituloTag(regs) {
