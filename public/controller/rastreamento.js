@@ -11,12 +11,13 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     $scope._ultimaAtualizacao = '';
     $scope._intervaloSeg = 5;
     $scope._janelaHoras = 2;
+    $scope._opcoesJanelaHoras = [2, 6, 12, 24, 48];
     $scope._pausado = false;
 
     var timerPoll = null;
     var timerRelogio = null;
-    var JANELA_MS = 2 * 60 * 60 * 1000;
     var LS_INTERVALO = 'rastreamento_intervalo_seg';
+    var LS_JANELA = 'rastreamento_janela_horas';
 
     function podeAcessar(colaborador) {
         if (!colaborador) return false;
@@ -542,6 +543,136 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         $scope.onAtualizar();
     };
 
+    $scope.onMudarJanela = function () {
+        var n = Number($scope._janelaHoras);
+        if ($scope._opcoesJanelaHoras.indexOf(n) < 0) n = 2;
+        $scope._janelaHoras = n;
+        try {
+            localStorage.setItem(LS_JANELA, String(n));
+        } catch (e) { /* ignore */ }
+        $scope.onAtualizar();
+    };
+
+    function csvEscape(v) {
+        if (v == null || v === '') return '';
+        var s = String(v);
+        if (/[;"\n\r]/.test(s)) {
+            return '"' + s.replace(/"/g, '""') + '"';
+        }
+        return s;
+    }
+
+    function fmtDataExport(d) {
+        var dt = parseData(d);
+        return dt ? moment(dt).format('DD/MM/YYYY HH:mm:ss') : '';
+    }
+
+    function montarLinhasCsv(linhas) {
+        var sep = ';';
+        var header = [
+            'Tag',
+            'Descricao',
+            'Ciclo',
+            'Fluxo',
+            'Sequenciamento',
+            'Clique_PDI',
+            'Etapa_Numero',
+            'Etapa_Nome',
+            'Status_Etapa',
+            'Data_Entrada',
+            'Permanencia_Min',
+            'Deslocamento_Proxima_Min',
+            'Alerta_Permanencia',
+            'Alerta_Deslocamento',
+            'Status_Geral'
+        ].join(sep);
+
+        var rows = [header];
+        (linhas || []).forEach(function (linha) {
+            var etapas = Array.isArray(linha.etapas) ? linha.etapas : [];
+            if (!etapas.length) {
+                rows.push([
+                    csvEscape(linha.tag),
+                    csvEscape(linha.titulo),
+                    csvEscape(linha.ciclo),
+                    csvEscape(linha.fluxoDescricao),
+                    csvEscape(linha.sequence),
+                    csvEscape(linha.cliquePdi && linha.cliquePdi.label),
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    csvEscape(linha.statusGeral)
+                ].join(sep));
+                return;
+            }
+            etapas.forEach(function (et) {
+                rows.push([
+                    csvEscape(linha.tag),
+                    csvEscape(linha.titulo),
+                    csvEscape(linha.ciclo),
+                    csvEscape(linha.fluxoDescricao),
+                    csvEscape(linha.sequence || (et.cliquePdi && et.cliquePdi.sequence) || ''),
+                    csvEscape(
+                        (et.cliquePdi && et.cliquePdi.label) ||
+                        (linha.cliquePdi && linha.cliquePdi.label) ||
+                        ''
+                    ),
+                    csvEscape(et.numero),
+                    csvEscape(et.nome),
+                    csvEscape(et.status),
+                    csvEscape(fmtDataExport(et.chegada)),
+                    csvEscape(et.permanencia != null ? et.permanencia : ''),
+                    csvEscape(et.transitSeguinte != null ? et.transitSeguinte : ''),
+                    csvEscape(et.alertaPermanencia ? 'SIM' : 'NAO'),
+                    csvEscape(et.alertaTransit ? 'SIM' : 'NAO'),
+                    csvEscape(linha.statusGeral)
+                ].join(sep));
+            });
+        });
+        return rows.join('\r\n');
+    }
+
+    $scope.onExportarCsv = function () {
+        var linhas = $scope._linhas || [];
+        if (!linhas.length) {
+            if (uteisService && angular.isFunction(uteisService.onToast)) {
+                uteisService.onToast('Nenhum dado para exportar.', 'warning', 2500, 'top-end');
+            }
+            return;
+        }
+
+        var csv = '\uFEFF' + montarLinhasCsv(linhas);
+        var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        var nomeFluxo = 'fluxo';
+        if ($scope._fluxoId) {
+            var f = ($scope._fluxos || []).find(function (x) {
+                return String(x._id) === String($scope._fluxoId);
+            });
+            if (f && f.descricao) {
+                nomeFluxo = String(f.descricao).replace(/[^\w\-]+/g, '_').slice(0, 40);
+            }
+        }
+        var nome = 'rastreamento_' + nomeFluxo + '_' + moment().format('YYYYMMDD_HHmmss') + '.csv';
+
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = nome;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        if (uteisService && angular.isFunction(uteisService.onToast)) {
+            uteisService.onToast('CSV exportado (' + linhas.length + ' tag(s)).', 'success', 2500, 'top-end');
+        }
+    };
+
     $scope.onAtualizar = function () {
         if ($scope._carregando) {
             return Promise.resolve();
@@ -550,11 +681,13 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         if (!idConta) return Promise.resolve();
 
         $scope._carregando = true;
-        var desde = moment().subtract($scope._janelaHoras || 2, 'hours').toISOString();
+        var horas = Number($scope._janelaHoras) || 2;
+        var desde = moment().subtract(horas, 'hours').toISOString();
+        var limite = horas <= 6 ? 3500 : (horas <= 24 ? 8000 : 12000);
         var url = '/_bd?c=registro&id_conta=' + encodeURIComponent(idConta);
         url += '&data_registro=*gte' + encodeURIComponent(desde);
         url += '&_sort=data_registro';
-        url += '&limit=3500';
+        url += '&limit=' + limite;
         url += '&pop=id_item&pop=id_categoria';
         url += '&pop=id_nivel_loc1&pop=id_nivel_loc2&pop=id_nivel_loc3&pop=id_nivel_loc4';
 
@@ -608,6 +741,13 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         try {
             var salvo = parseInt(localStorage.getItem(LS_INTERVALO), 10);
             if (salvo >= 2 && salvo <= 120) $scope._intervaloSeg = salvo;
+        } catch (e) { /* ignore */ }
+
+        try {
+            var janelaSalva = parseInt(localStorage.getItem(LS_JANELA), 10);
+            if ($scope._opcoesJanelaHoras.indexOf(janelaSalva) >= 0) {
+                $scope._janelaHoras = janelaSalva;
+            }
         } catch (e) { /* ignore */ }
 
         atualizarRelogio();

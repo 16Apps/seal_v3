@@ -393,6 +393,14 @@
               <option value="">Todos / por categoria</option>
             </select>
           </div>
+          <div style="width: 140px;">
+            <div class="lbl">Período</div>
+            <select class="form-select pom-input-pedido"
+                    ng-model="_janelaHoras"
+                    ng-change="onMudarJanela()"
+                    ng-options="h as ('Últimas ' + h + ' h') for h in _opcoesJanelaHoras">
+            </select>
+          </div>
           <div style="width: 120px;">
             <div class="lbl">Intervalo (s)</div>
             <input type="number" class="form-control pom-input-pedido" min="2" max="120" step="1"
@@ -410,6 +418,15 @@
             <button type="button" class="pom-btn-ghost" ng-click="onTogglePausa()">
               <span ng-show="!_pausado"><i class="bi bi-pause me-1"></i>Pausar</span>
               <span ng-show="_pausado"><i class="bi bi-play me-1"></i>Retomar</span>
+            </button>
+          </div>
+          <div>
+            <div class="lbl">&nbsp;</div>
+            <button type="button" class="pom-btn-ghost"
+                    ng-click="onExportarCsv()"
+                    ng-disabled="!_linhas.length"
+                    title="Exporta CSV (uma linha por tag/etapa) para Excel e análises">
+              <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
             </button>
           </div>
           <div class="rast-meta">
