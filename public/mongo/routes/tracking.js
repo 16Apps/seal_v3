@@ -10,6 +10,10 @@ const {
     posProcessamentoNovoRegistro,
     posProcessamentoChegadaPosicao
 } = require('../helpers/registroPosProcessamento');
+const {
+    sincronizarSequenceItemNaPrimeiraEtapa,
+    pollPendentesSequencePrimeiraEtapa
+} = require('../helpers/sincronizarSequenceSepioo');
 
 module.exports = (app, dbConnection) => {
 
@@ -20,6 +24,7 @@ module.exports = (app, dbConnection) => {
     const disputaMemoria = new Map();
     const MAX_LEITURAS_MEMORIA = 5000;
     const SWEEP_JANELA_MS = 1000;
+    const SEQUENCE_POLL_MS = 45000;
     const _sweeping = new Set();
 
     function chaveDisputaMemoria(idConta, tag) {
@@ -1279,6 +1284,17 @@ module.exports = (app, dbConnection) => {
             fireAndForgetAssociacao: true
         });
 
+        // Entrada confirmada: se for 1ª etapa do fluxo, busca SEQUENCE na Sepioo → vinculos_device.descricao
+        if (status === 'entrada' && locPreenchida) {
+            void sincronizarSequenceItemNaPrimeiraEtapa(item, loc, { logTag: '[tracking]' })
+                .catch(function (err) {
+                    console.error(
+                        '[tracking] sequence Sepioo:',
+                        err && err.message ? err.message : err
+                    );
+                });
+        }
+
         return {
             status,
             retorno,
@@ -1880,5 +1896,14 @@ module.exports = (app, dbConnection) => {
     });
 
     setInterval(sweepJanelasMemoria, SWEEP_JANELA_MS);
+
+    setInterval(function () {
+        pollPendentesSequencePrimeiraEtapa({ logTag: '[tracking]' }).catch(function (err) {
+            console.error(
+                '[tracking] poll sequence Sepioo:',
+                err && err.message ? err.message : err
+            );
+        });
+    }, SEQUENCE_POLL_MS);
 
 };

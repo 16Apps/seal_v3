@@ -164,6 +164,16 @@
     color: #64748b;
     font-family: ui-monospace, monospace;
   }
+  .rast-sequence {
+    font-size: 0.72rem;
+    font-weight: 600;
+    font-family: ui-monospace, monospace;
+    color: #5eead4;
+    background: rgba(45, 212, 191, 0.12);
+    border: 1px solid rgba(45, 212, 191, 0.28);
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+  }
 
   .rast-flow {
     width: 100%;
@@ -422,6 +432,7 @@
         <h2 class="rast-head-title">{{ linha.titulo }} · Ciclo {{ linha.ciclo | number:'2.0-0' }}</h2>
         <span class="rast-badge" ng-if="linha.statusGeral" ng-class="{'is-desvio': linha.temDesvio}">{{ linha.statusGeral }}</span>
         <span class="rast-tag-epc">{{ linha.tag }}</span>
+        <span class="rast-sequence" ng-if="linha.sequence" title="SEQUENCE (Sepioo)">{{ linha.sequence }}</span>
         <span class="rast-badge ms-auto">{{ linha.fluxoDescricao }}</span>
       </div>
 

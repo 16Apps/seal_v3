@@ -184,6 +184,20 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return tag || 'Sem tag';
     }
 
+    /** SEQUENCE gravado em vinculos_device.descricao (Sepioo). */
+    function sequenceDoItem(regs) {
+        var reg = regs[regs.length - 1] || regs[0];
+        var item = reg && reg.id_item;
+        if (!item || typeof item !== 'object') return '';
+        var vs = item.vinculos_device;
+        if (!Array.isArray(vs) || !vs.length) return '';
+        for (var i = 0; i < vs.length; i++) {
+            var d = String((vs[i] && vs[i].descricao) || '').trim();
+            if (d) return d;
+        }
+        return '';
+    }
+
     function indiceUltimaEtapa(regs, etapas) {
         var ultimo = -1;
         for (var i = regs.length - 1; i >= 0; i--) {
@@ -358,6 +372,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
             tag: regs[0].tag,
             chave: chaveCiclo,
             titulo: tituloTag(regs),
+            sequence: sequenceDoItem(regs),
             ciclo: ciclo,
             fluxoDescricao: fluxo.descricao || 'Fluxo',
             etapas: visitas,
