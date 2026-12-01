@@ -445,7 +445,7 @@ module.exports = (app, dbConnection) => {
 
     async function carregarContextoDisputa(idConta, tag, idRegra) {
         const item = await Item.findOne({ tag: tag, id_conta: idConta });
-        if (!item) return null;
+        if (!item || strId(item.id_conta) !== strId(idConta)) return null;
         const regra = await TrackingRegra.findOne({ _id: idRegra, ativo: 1 });
         if (!regra) return null;
         const ultimoRegistro = await Registro.findOne({ tag: tag, id_conta: idConta })
@@ -1447,10 +1447,19 @@ module.exports = (app, dbConnection) => {
                 tag, tokem
             };
         }
+        // Garante que nunca vincula item de outra conta (tag duplicada entre contas)
+        if (strId(item.id_conta) !== strId(gateway.id_conta)) {
+            return {
+                success: true,
+                ignored: true,
+                message: `Item ${tag} não pertence à conta do gateway`,
+                tag, tokem
+            };
+        }
         if (item.tag_secundaria) {
             tag = formatarTagLeitura(item.tag_secundaria);
             const primario = await Item.findOne({ tag, id_conta: gateway.id_conta });
-            if (!primario) {
+            if (!primario || strId(primario.id_conta) !== strId(gateway.id_conta)) {
                 return {
                     success: true,
                     ignored: true,

@@ -13,6 +13,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     $scope._janelaHoras = 2;
     $scope._opcoesJanelaHoras = [2, 6, 12, 24, 48];
     $scope._pausado = false;
+    /** Itens da conta logada indexados por tag (evita id_item de outra conta no populate). */
+    $scope._itensPorTag = {};
 
     var timerPoll = null;
     var timerRelogio = null;
@@ -79,7 +81,10 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
 
     function idCategoriaRegistro(reg) {
         if (!reg) return '';
-        return strId(reg.id_categoria) || strId(reg.id_item && reg.id_item.id_categoria);
+        var itemOk = itemContaFromReg(reg);
+        return strId(reg.id_categoria)
+            || strId(itemOk && itemOk.id_categoria)
+            || strId(reg.id_item && itemPertenceContaAtual(reg.id_item) && reg.id_item.id_categoria);
     }
 
     function fluxoParaTag(fluxos, reg) {
@@ -173,10 +178,79 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return segmentos;
     }
 
+    function normalizarTagKey(t) {
+        return String(t || '').trim().toUpperCase();
+    }
+
+    function itemPertenceContaAtual(item) {
+        if (!item || typeof item !== 'object') return false;
+        var idConta = strId($scope._regConta && $scope._regConta._id);
+        if (!idConta) return true;
+        var idItemConta = strId(item.id_conta);
+        if (!idItemConta) return true;
+        return idItemConta === idConta;
+    }
+
+    /** Prefere item da conta (mapa); ignora populate cruzado de outra conta. */
+    function itemContaFromReg(reg) {
+        if (!reg) return null;
+        var key = normalizarTagKey(reg.tag);
+        if (key && $scope._itensPorTag[key]) return $scope._itensPorTag[key];
+
+        var item = reg.id_item;
+        if (item && typeof item === 'object' && itemPertenceContaAtual(item)) return item;
+        return null;
+    }
+
+    /**
+     * Carrega itens da conta logada para as tags dos registros
+     * (corrige título/SEQUENCE quando registro.id_item aponta outra conta).
+     */
+    function sincronizarItensPorTag(regs) {
+        var idConta = strId($scope._regConta && $scope._regConta._id);
+        if (!idConta) {
+            $scope._itensPorTag = {};
+            return Promise.resolve();
+        }
+
+        var tagsMap = {};
+        (regs || []).forEach(function (r) {
+            var t = normalizarTagKey(r && r.tag);
+            if (!t || t === 'SENSOR') return;
+            tagsMap[t] = true;
+        });
+        var tags = Object.keys(tagsMap);
+        $scope._itensPorTag = {};
+        if (!tags.length) return Promise.resolve();
+
+        var jobs = tags.map(function (tag) {
+            var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
+                + '&tag=' + encodeURIComponent(tag)
+                + '&limit=5';
+            return uteisService.getBase(url)
+                .then(function (res) {
+                    var arr = Array.isArray(res) ? res : (res && res._id ? [res] : []);
+                    var escolhido = null;
+                    for (var i = 0; i < arr.length; i++) {
+                        if (itemPertenceContaAtual(arr[i])) {
+                            escolhido = arr[i];
+                            break;
+                        }
+                    }
+                    if (escolhido) {
+                        $scope._itensPorTag[normalizarTagKey(escolhido.tag || tag)] = escolhido;
+                    }
+                })
+                .catch(function () { /* ignore tag */ });
+        });
+
+        return Promise.all(jobs);
+    }
+
     function tituloTag(regs) {
         var reg = regs[regs.length - 1] || regs[0];
-        var item = reg && reg.id_item;
-        if (item && typeof item === 'object') {
+        var item = itemContaFromReg(reg);
+        if (item) {
             if (item.descricao) return item.descricao;
             if (item.inf_compl1) return item.inf_compl1;
         }
@@ -188,8 +262,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     /** SEQUENCE gravado em vinculos_device.descricao (Sepioo). */
     function sequenceDoItem(regs) {
         var reg = regs[regs.length - 1] || regs[0];
-        var item = reg && reg.id_item;
-        if (!item || typeof item !== 'object') return '';
+        var item = itemContaFromReg(reg);
+        if (!item) return '';
         var vs = item.vinculos_device;
         if (!Array.isArray(vs) || !vs.length) return '';
         for (var i = 0; i < vs.length; i++) {
@@ -202,8 +276,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     /** Clique do PDI Sepioo (vinculos_device.button_click). */
     function cliquePdiDoItem(regs) {
         var reg = regs[regs.length - 1] || regs[0];
-        var item = reg && reg.id_item;
-        if (!item || typeof item !== 'object') return null;
+        var item = itemContaFromReg(reg);
+        if (!item) return null;
         var vs = item.vinculos_device;
         if (!Array.isArray(vs) || !vs.length) return null;
 
@@ -694,9 +768,11 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return uteisService.getBase(url)
             .then(function (res) {
                 var regs = Array.isArray(res) ? res : [];
-                $scope._linhas = montarLinhas(regs, $scope._fluxos);
-                $scope._ultimaAtualizacao = moment().format('HH:mm:ss');
-                $scope._erro = '';
+                return sincronizarItensPorTag(regs).then(function () {
+                    $scope._linhas = montarLinhas(regs, $scope._fluxos);
+                    $scope._ultimaAtualizacao = moment().format('HH:mm:ss');
+                    $scope._erro = '';
+                });
             })
             .catch(function () {
                 $scope._erro = 'Falha ao buscar registros. Tente novamente.';
