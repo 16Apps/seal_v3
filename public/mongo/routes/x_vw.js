@@ -103,33 +103,20 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       dados: { id_pdi }
     });
 
-    // 2) Itens no mesmo local + mesma categoria do item clicado
+    // 2) Sequência por categoria (não por local): SEQUENCE em vinculos_device.descricao
     const idCategoriaClicada = String(
       (itemEncontrado.id_categoria && itemEncontrado.id_categoria._id)
         || itemEncontrado.id_categoria
         || ''
     );
 
-    const filtroLoc = {
-      id_conta,
-      id_categoria: idCategoriaClicada || null,
-      id_nivel_loc1: itemEncontrado.id_nivel_loc1 || null,
-      id_nivel_loc2: itemEncontrado.id_nivel_loc2 || null,
-      id_nivel_loc3: itemEncontrado.id_nivel_loc3 || null,
-      id_nivel_loc4: itemEncontrado.id_nivel_loc4 || null,
-      'vinculos_device.0': { $exists: true }
-    };
-
-    const itensNoLocal = await Item.find(filtroLoc)
-      .populate('id_categoria')
-      .lean();
-
-    // 3) Modo A: só entram na sequência itens com loc atual == loc esperada da categoria
-    const itensSequencia = (itensNoLocal || []).filter((it) =>
-      niveisIguais(it, it.id_categoria)
-    );
-
     const itemClicadoOk = niveisIguais(itemEncontrado, itemEncontrado.id_categoria);
+
+    const oidPdi = (pdiObj) => {
+      const o = pdiObj && pdiObj.objectId;
+      if (Array.isArray(o)) return o[0];
+      return o;
+    };
 
     const acionaLed = async (objectId, cor) => {
       const payloadLed = {
@@ -164,13 +151,14 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
 
     const alteraDisplay = async (pdiObj, textStatus) => {
       const cf = pdiObj.customFields || {};
+      const objectId = oidPdi(pdiObj);
       const payloadDisplay = {
-        objectId: pdiObj.objectId[0],
-        deviceIds: [pdiObj.objectId[0]],
+        objectId: objectId,
+        deviceIds: [objectId],
         customFields: {
-          SEQUENCE: cf.SEQUENCE,
-          PARTNUMBER:  cf.PARTNUMBER,
-          INSERTION: cf.INSERTION,
+          SEQUENCE: cf.SEQUENCE || pdiObj.sequence || '',
+          PARTNUMBER: cf.PARTNUMBER || '',
+          INSERTION: cf.INSERTION || '',
           STATUS: textStatus
         }
       };
@@ -191,7 +179,7 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         id_conta,
         id_item: pdiObj.id_item || itemEncontrado._id,
         dados: {
-          id_pdi: pdiObj.objectId,
+          id_pdi: objectId,
           textStatus,
           eventId: responseDisplay.data?.data?.eventId,
           status: responseDisplay.data?.data?.status
@@ -200,39 +188,75 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       return responseDisplay.data;
     };
 
-    // Item clicado fora da loc esperada da categoria → bloqueia
-    console.log('itemClicadoOk', itemClicadoOk);
-    if (!itemClicadoOk) {
-      // Ainda consulta Sepioo do PDI clicado para alterar display
-      let responseObjectDisplay = null;
-      try {
-      
-        console.log(url_sepioo_seal + '/sepioo/object/' + id_pdi)
-
-        responseObjectDisplay = await axios.get(url_sepioo_seal + '/sepioo/object/' + id_pdi, {
+    const getSepiooObject = async (mac) => {
+      const responseObjectDisplay = await axios.get(
+        url_sepioo_seal + '/sepioo/object/' + mac,
+        {
           headers: {
             'Content-Type': 'application/json',
             'Ocp-Apim-Subscription-Key': subscriptionKey
           }
-        });
-      } catch (e) { 
+        }
+      );
+      return responseObjectDisplay.data || {};
+    };
+
+    /** Se o vínculo clicado não tem SEQUENCE na base, busca na Sepioo e grava. */
+    const syncSequenceVinculoClicado = async () => {
+      const vinculos = itemEncontrado.vinculos_device || [];
+      const idx = vinculos.findIndex((v) => String(v.id_mac) === String(id_pdi));
+      if (idx < 0) return { ok: false, sequence: '' };
+
+      let sequence = String(vinculos[idx].descricao || '').trim();
+      if (sequence) return { ok: true, sequence: sequence, from: 'db' };
+
+      let sepiooData = null;
+      try {
+        sepiooData = await getSepiooObject(id_pdi);
+      } catch (e) {
+        console.log('[button] sync SEQUENCE falhou', e && e.message);
+        return { ok: false, sequence: '', erro: e.message };
+      }
+
+      sequence = String(
+        (sepiooData.customFields && sepiooData.customFields.SEQUENCE) || ''
+      ).trim();
+
+      if (!sequence) {
+        return { ok: false, sequence: '', sepiooData: sepiooData, from: 'sepioo_vazio' };
+      }
+
+      await Item.updateOne(
+        { _id: itemEncontrado._id, 'vinculos_device.id_mac': id_pdi },
+        { $set: { 'vinculos_device.$.descricao': sequence } }
+      );
+      vinculos[idx].descricao = sequence;
+      return { ok: true, sequence: sequence, sepiooData: sepiooData, from: 'sepioo' };
+    };
+
+    // Item clicado fora da loc esperada da categoria → bloqueia
+    console.log('itemClicadoOk', itemClicadoOk);
+    if (!itemClicadoOk) {
+      let responseObjectDisplay = null;
+      try {
+        responseObjectDisplay = await getSepiooObject(id_pdi);
+      } catch (e) {
         console.log('error', e);
-       }
+      }
 
-
-      console.log('responseObjectDisplay22', responseObjectDisplay.data);
-      
       try {
         const pdiClicado = {
           objectId: id_pdi,
-          customFields: responseObjectDisplay?.data?.customFields || {},
+          sequence: String(
+            (itemEncontrado.vinculos_device || []).find((v) => String(v.id_mac) === String(id_pdi))?.descricao || ''
+          ).trim(),
+          customFields: responseObjectDisplay?.customFields || {},
           id_item: itemEncontrado._id,
           localizacao_correta: false,
           checkSequenciamento: 'loc incorreta'
         };
 
-        console.log('pdiClicado', pdiClicado);
-        if (responseObjectDisplay?.data) {
+        if (responseObjectDisplay) {
           await alteraDisplay(pdiClicado, 'LOC_INCORRETO');
           try { await acionaLed(id_pdi, 'RED'); } catch (e) { /* ignore */ }
           setTimeout(async () => {
@@ -244,99 +268,123 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
           ok: false,
           error: 'LOC_INCORRETO',
           data: itemEncontrado.vinculos_device,
-          objectsPDI: [pdiClicado],
-          itensNoLocal: (itensNoLocal || []).map((i) => i._id),
-          itensSequencia: itensSequencia.map((i) => i._id)
+          objectsPDI: [pdiClicado]
         });
-
       } catch (e) {
-        console.log('errorresponseObjectDisplay22', e);
-      } 
-
+        console.log('error LOC_INCORRETO', e);
+      }
     }
 
-    console.log('vinculo', itensSequencia);
+    // 3) Garante SEQUENCE do PDI clicado na base (1ª etapa / sync sob demanda)
+    const syncClicado = await syncSequenceVinculoClicado();
+    if (!syncClicado.ok || !syncClicado.sequence) {
+      const pdiSemSeq = {
+        objectId: id_pdi,
+        id_item: itemEncontrado._id,
+        customFields: (syncClicado.sepiooData && syncClicado.sepiooData.customFields) || {},
+        checkSequenciamento: 'SEQUENCE ausente'
+      };
+      try {
+        await alteraDisplay(pdiSemSeq, 'SEQ_AUSENTE');
+        await acionaLed(id_pdi, 'RED');
+        setTimeout(async () => {
+          await alteraDisplay(pdiSemSeq, 'AGUARDANDO');
+        }, 10000);
+      } catch (e) { /* ignore */ }
 
-    // 4) Monta todos os PDIs dos itens elegíveis (loc correta)
-    for (const item of itensSequencia) {
+      return res.json({
+        ok: false,
+        error: 'SEQUENCE_AUSENTE',
+        message: 'SEQUENCE ainda não disponível na Sepioo/base para este PDI.',
+        data: itemEncontrado.vinculos_device,
+        objectsPDI: [pdiSemSeq]
+      });
+    }
+
+    // 4) Todos os itens da mesma categoria com SEQUENCE salvo em descricao
+    const itensCategoria = await Item.find({
+      id_conta,
+      id_categoria: idCategoriaClicada || null,
+      'vinculos_device.0': { $exists: true }
+    })
+      .populate('id_categoria')
+      .lean();
+
+    for (const item of (itensCategoria || [])) {
       for (const vinculo of (item.vinculos_device || [])) {
-
         if (!vinculo || !vinculo.id_mac) continue;
+        const sequenceRaw = String(vinculo.descricao || '').trim();
+        if (!sequenceRaw) continue;
 
-        console.log(url_sepioo_seal + '/sepioo/object/' + vinculo.id_mac)
-
-        const responseObjectDisplay = await axios.get(
-     
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              'Ocp-Apim-Subscription-Key': subscriptionKey
-            }
-          }
-        );
-
-        console.log('responseObjectDisplay', responseObjectDisplay.data);
-
-        const cf = responseObjectDisplay.data?.customFields || {};
-        const sequenceRaw = cf.SEQUENCE;
         _objectsPDI.push({
-          objectId: responseObjectDisplay.data?.objectId || vinculo.id_mac,
+          objectId: vinculo.id_mac,
           id_item: item._id,
           tag: item.tag,
           sequence: sequenceRaw,
           sequenceNumero: sequenceNumeroFromSeq(sequenceRaw),
-          status: cf.STATUS,
-          customFields: cf,
+          status: null,
+          customFields: { SEQUENCE: sequenceRaw },
           button_click: vinculo.button_click ? new Date(vinculo.button_click) : null,
           id_item_loc1: item.id_nivel_loc1 || null,
           id_item_loc2: item.id_nivel_loc2 || null,
           id_item_loc3: item.id_nivel_loc3 || null,
           id_item_loc4: item.id_nivel_loc4 || null,
-          id_categoria_loc1_esperado: item.id_categoria?.id_nivel_loc1 || null,
-          id_categoria_loc2_esperado: item.id_categoria?.id_nivel_loc2 || null,
-          id_categoria_loc3_esperado: item.id_categoria?.id_nivel_loc3 || null,
-          id_categoria_loc4_esperado: item.id_categoria?.id_nivel_loc4 || null,
-          localizacao_correta: true
+          localizacao_correta: niveisIguais(item, item.id_categoria)
         });
       }
-    };
+    }
 
-    console.log('_objectsPDI', _objectsPDI);
-
-    // Menor → maior (ex.: 920-943 antes de 925-953)
     _objectsPDI.sort((a, b) => a.sequenceNumero - b.sequenceNumero);
-    console.log('objectsPDI', _objectsPDI);
+    console.log('objectsPDI (categoria)', _objectsPDI.map((p) => ({
+      mac: p.objectId,
+      sequence: p.sequence,
+      click: p.button_click
+    })));
 
     const indexPDI = _objectsPDI.findIndex((p) => String(p.objectId) === String(id_pdi));
     if (indexPDI < 0) {
       return res.json({
         ok: false,
-        error: 'PDI clicado não entrou na sequência (fora do filtro de localização).',
+        error: 'PDI clicado sem SEQUENCE na categoria (vinculos_device.descricao).',
         data: itemEncontrado.vinculos_device,
         objectsPDI: _objectsPDI
       });
-    };
+    }
 
     const pdiAtual = _objectsPDI[indexPDI];
 
+    // Enriquece customFields do clicado com GET Sepioo (display/LED)
+    try {
+      const sepiooClicado = syncClicado.sepiooData || await getSepiooObject(id_pdi);
+      if (sepiooClicado && sepiooClicado.customFields) {
+        pdiAtual.customFields = Object.assign({}, sepiooClicado.customFields, {
+          SEQUENCE: pdiAtual.sequence || sepiooClicado.customFields.SEQUENCE
+        });
+      }
+    } catch (e) {
+      console.log('[button] GET Sepioo clicado (display):', e && e.message);
+    }
+
     const registrarClick = async (index) => {
       const mac = _objectsPDI[index].objectId;
+      const agora = new Date();
       await Item.updateOne(
         { 'vinculos_device.id_mac': mac },
-        { $set: { 'vinculos_device.$.button_click': new Date() } }
+        { $set: { 'vinculos_device.$.button_click': agora } }
       );
-      _objectsPDI[index].button_click = new Date();
+      _objectsPDI[index].button_click = agora;
       _objectsPDI[index].checkSequenciamento = 'registrado';
     };
 
-    // 5) Sequência global: todos os anteriores (0..k-1) devem ter click recente
+    // 5) Anteriores na ordem de SEQUENCE devem ter click recente
     let sequenciaOk = true;
     if (indexPDI > 0) {
       for (let i = 0; i < indexPDI; i++) {
         const m = minutosDesde(_objectsPDI[i].button_click);
         if (m === null || m > LIMITE_MINUTOS) {
           sequenciaOk = false;
-          pdiAtual.checkSequenciamento = `sequenciamento incorreto (pdi seq ${_objectsPDI[i].sequence} — ${m === null ? 'sem click' : m + ' min'})`;
+          pdiAtual.checkSequenciamento =
+            `sequenciamento incorreto (pdi seq ${_objectsPDI[i].sequence} — ${m === null ? 'sem click' : m + ' min'})`;
           break;
         }
       }
@@ -367,14 +415,12 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
     setTimeout(async () => {
       pdiAtual.responseDisplay = await alteraDisplay(pdiAtual, 'OK');
     }, 1000);
-    
 
     return res.json({
       ok: true,
       data: itemEncontrado.vinculos_device,
       objectsPDI: _objectsPDI,
-      itensNoLocal: (itensNoLocal || []).map((i) => i._id),
-      itensSequencia: itensSequencia.map((i) => i._id)
+      itensSequencia: _objectsPDI.map((p) => p.id_item)
     });
 
   } catch (error) {

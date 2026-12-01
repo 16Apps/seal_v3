@@ -198,6 +198,33 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return '';
     }
 
+    /** Clique do PDI Sepioo (vinculos_device.button_click). */
+    function cliquePdiDoItem(regs) {
+        var reg = regs[regs.length - 1] || regs[0];
+        var item = reg && reg.id_item;
+        if (!item || typeof item !== 'object') return null;
+        var vs = item.vinculos_device;
+        if (!Array.isArray(vs) || !vs.length) return null;
+
+        var melhor = null;
+        for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            if (!v || !v.button_click) continue;
+            var d = parseData(v.button_click);
+            if (!d) continue;
+            if (!melhor || d.getTime() > melhor.data.getTime()) {
+                melhor = {
+                    data: d,
+                    label: moment(d).format('DD/MM HH:mm:ss'),
+                    hora: moment(d).format('HH:mm'),
+                    id_mac: v.id_mac || '',
+                    sequence: String(v.descricao || '').trim()
+                };
+            }
+        }
+        return melhor;
+    }
+
     function indiceUltimaEtapa(regs, etapas) {
         var ultimo = -1;
         for (var i = regs.length - 1; i >= 0; i--) {
@@ -367,12 +394,21 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
 
         var t0 = parseData(regs[0].data_registro);
         var chaveCiclo = String(regs[0].tag) + '-c' + ciclo + '-' + (t0 ? t0.getTime() : regs[0]._id || '');
+        var cliquePdi = cliquePdiDoItem(regs);
+
+        // Clique PDI Sepioo na 1ª etapa (Sequenciamento) do fluxo
+        if (visitas.length) {
+            visitas[0].cliquePdi = cliquePdi;
+            visitas[0].cliquePdiLabel = cliquePdi ? cliquePdi.hora : '';
+            if (cliquePdi) visitas[0].badgeClique = 'PDI ' + cliquePdi.hora;
+        }
 
         return {
             tag: regs[0].tag,
             chave: chaveCiclo,
             titulo: tituloTag(regs),
             sequence: sequenceDoItem(regs),
+            cliquePdi: cliquePdi,
             ciclo: ciclo,
             fluxoDescricao: fluxo.descricao || 'Fluxo',
             etapas: visitas,

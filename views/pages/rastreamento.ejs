@@ -174,6 +174,15 @@
     border-radius: 999px;
     padding: 0.15rem 0.55rem;
   }
+  .rast-clique-pdi {
+    margin-top: 0.25rem;
+    font-size: 0.7rem;
+    color: #94a3b8;
+  }
+  .rast-clique-pdi strong {
+    color: #fbbf24;
+    font-weight: 600;
+  }
 
   .rast-flow {
     width: 100%;
@@ -461,6 +470,14 @@
                 <span ng-if="!et.alertaPermanencia && et.maxPermanencia > 0 && et.status === 'ok'" class="rast-ok-mini">
                   <i class="bi bi-check2"></i>
                 </span>
+              </div>
+              <div class="rast-clique-pdi" ng-if="$first && et.cliquePdi"
+                   title="Clique PDI Sepioo {{ et.cliquePdi.label }}">
+                Clique PDI <strong>{{ et.cliquePdi.hora }}</strong>
+                <span ng-if="et.cliquePdi.sequence"> · {{ et.cliquePdi.sequence }}</span>
+              </div>
+              <div class="rast-clique-pdi" ng-if="$first && !et.cliquePdi && (linha.sequence || et.status === 'aqui' || et.status === 'ok')">
+                Clique PDI <strong>—</strong>
               </div>
             </div>
 
