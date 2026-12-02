@@ -43,7 +43,12 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
 
     function labelItem(item) {
         if (!item) return '';
-        var desc = String(item.descricao || '').trim();
+        var cat = item.id_categoria;
+        var desc = '';
+        if (cat && typeof cat === 'object') {
+            desc = String(cat.descricao || '').trim();
+        }
+        if (!desc) desc = String(item.descricao || '').trim();
         var tag = String(item.tag || '').trim();
         if (desc && tag) return desc + ' · ' + tag;
         return desc || tag || strId(item._id);
@@ -327,7 +332,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         var idConta = $scope._regConta && $scope._regConta._id;
         if (!idConta) return Promise.resolve();
         var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
-            + '&status=ativo&_sort=descricao&limit=5000';
+            + '&status=ativo&pop=id_categoria&_sort=descricao&limit=5000';
         return uteisService.getBase(url)
             .then(function (res) {
                 var lista = Array.isArray(res) ? res : [];

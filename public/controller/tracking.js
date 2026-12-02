@@ -122,6 +122,11 @@ app.controller('trackingCtrl', function ($scope, $http, params, uteisService, $t
           if (item.categoria_foto && !item.categoria_foto.includes('assets')) {
             item._foto = uteisService.apiUrl_() + '/image/' + item.categoria_foto
           };
+          const catDesc = String(item.categoria_descricao || '').trim();
+          const tagItem = String(item.tag || '').trim();
+          item._label = (catDesc && tagItem)
+            ? (catDesc + ' · ' + tagItem)
+            : (catDesc || tagItem || '—');
         });
 
 
@@ -1218,6 +1223,15 @@ app.controller('trackingCtrl', function ($scope, $http, params, uteisService, $t
           if (item.foto && !item.foto.includes('assets')) {
             item._foto = uteisService.apiUrl_() + '/image/' + item.foto
           };
+
+          // Lista: descrição da categoria (id_categoria) + tag
+          const catDesc = (item.id_categoria && typeof item.id_categoria === 'object')
+            ? String(item.id_categoria.descricao || '').trim()
+            : '';
+          const tagItem = String(item.tag || '').trim();
+          item._label = (catDesc && tagItem)
+            ? (catDesc + ' · ' + tagItem)
+            : (catDesc || tagItem || item.descricao || item._id || '');
 
           // 🔹 Calcula intervalo (em segundos)
           let inicio = null;

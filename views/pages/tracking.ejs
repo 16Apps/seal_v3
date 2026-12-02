@@ -126,9 +126,7 @@
                       <img src="{{ item._foto}}" alt="Item"
                         style="width: 58px; height: 58px; object-fit: contain; margin-right: 10px;">
                       <h5 class="card-title mb-0">
-                        {{ item.categoria_descricao }}
-                        <br>
-                        <small class="text-muted">{{ item.tag }}</small>
+                        {{ item._label || ((item.categoria_descricao || '') + (item.categoria_descricao && item.tag ? ' · ' : '') + (item.tag || '')) }}
                       </h5>
                     </div>
                   </div>
