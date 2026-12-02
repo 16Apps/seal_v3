@@ -2106,6 +2106,25 @@ module.exports = (app, dbConnection) => {
                         }
                     );
                 }
+
+                // Socket como no tracking_bkp: id do dispositivo + id_conta
+                const io = req.app.get('io');
+                if (io) {
+                    const payloadSocket = Object.assign({}, body || {}, {
+                        data_leitura: dataLeitura,
+                        via: 'tracking',
+                        tag: tag,
+                        tokem: tokem,
+                        tokem_leitura: tokem,
+                        id_gateway: gateway._id,
+                        id_gateway_leitura: gateway._id,
+                        id_dispositivo: gateway._id,
+                        id_conta: gateway.id_conta,
+                        rssi: Number.isFinite(rssiNum) ? rssiNum : body.rssi
+                    });
+                    if (gateway._id) io.emit(gateway._id, payloadSocket);
+                    if (gateway.id_conta) io.emit(gateway.id_conta, payloadSocket);
+                }
             } catch (eDados) {
                 console.error('[tracking_fluxo] dados leitura_tag:', eDados && eDados.message);
             }
