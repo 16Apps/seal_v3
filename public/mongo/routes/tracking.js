@@ -2268,6 +2268,18 @@ module.exports = (app, dbConnection) => {
                 });
             }
 
+            // Persiste snapshot do board de rastreamento (regras homologadas)
+            void sincronizarRastreamentoPorTag({
+                idConta: gateway.id_conta,
+                tag: tag,
+                janelaHoras: 48
+            }).catch(function (errSync) {
+                console.error(
+                    '[tracking] sync rastreamento:',
+                    errSync && errSync.message ? errSync.message : errSync
+                );
+            });
+
             return {
                 success: true,
                 ignored: false,
@@ -2364,5 +2376,597 @@ module.exports = (app, dbConnection) => {
             );
         });
     }, SEQUENCE_POLL_MS);
+
+    // =========================================================================
+    // Rastreamento persistido (regras homologadas do board + intervalo_ausencia)
+    // Front (rastreamento.js) apenas visualiza TrackingRastreamento.
+    // =========================================================================
+
+    const RASTREAMENTO_SWEEP_MS = 5000;
+    const RASTREAMENTO_JANELA_HORAS_DEFAULT = 48;
+    const _sweepRastreamentoRodando = { v: false };
+
+    function rastStrId(v) {
+        if (v == null) return '';
+        if (typeof v === 'object' && v._id) return String(v._id).trim();
+        return String(v).trim();
+    }
+
+    function rastParseData(v) {
+        if (!v && v !== 0) return null;
+        const d = v instanceof Date ? v : new Date(v);
+        return isNaN(d.getTime()) ? null : d;
+    }
+
+    function rastNivelValor(reg, campo) {
+        return rastStrId(reg && reg[campo]);
+    }
+
+    function rastRegistroNaEtapa(reg, etapa) {
+        if (!reg || !etapa) return false;
+        const niveis = ['id_nivel_loc1', 'id_nivel_loc2', 'id_nivel_loc3', 'id_nivel_loc4'];
+        let definiu = false;
+        for (let i = 0; i < niveis.length; i++) {
+            const esperado = rastStrId(etapa[niveis[i]]);
+            if (!esperado) continue;
+            definiu = true;
+            if (rastNivelValor(reg, niveis[i]) !== esperado) return false;
+        }
+        return definiu;
+    }
+
+    function rastOrdenarEtapas(fluxo) {
+        const etapas = Array.isArray(fluxo && fluxo.etapas) ? fluxo.etapas.slice() : [];
+        etapas.sort(function (a, b) {
+            const na = Number(a.etapa_numero) || 0;
+            const nb = Number(b.etapa_numero) || 0;
+            return na - nb || String(a.etapa_descricao || '').localeCompare(String(b.etapa_descricao || ''));
+        });
+        etapas.forEach(function (e, idx) {
+            if (!e.etapa_numero) e.etapa_numero = idx + 1;
+        });
+        return etapas;
+    }
+
+    function rastFluxoAtivo(f) {
+        if (!f) return false;
+        const a = f.ativo;
+        return a === 1 || a === '1' || a === true;
+    }
+
+    function rastMinutosEntre(de, ate) {
+        if (!de || !ate) return null;
+        const a = rastParseData(de);
+        const b = rastParseData(ate);
+        if (!a || !b) return null;
+        return Math.max(0, Math.round((b.getTime() - a.getTime()) / 60000));
+    }
+
+    function rastInstanteFimNaEtapa(reg) {
+        if (!reg) return null;
+        const dp = rastParseData(reg.data_permanecia);
+        const dr = rastParseData(reg.data_registro);
+        if (dp && dr && dp.getTime() > dr.getTime()) return reg.data_permanecia;
+        if (dp && !dr) return reg.data_permanecia;
+        return reg.data_registro;
+    }
+
+    function rastFormatHora(d) {
+        const dt = rastParseData(d);
+        return dt ? moment(dt).format('HH:mm') : '—';
+    }
+
+    function rastFmtMinutos(min) {
+        if (min == null || min === '') return '—';
+        const n = Math.round(Number(min));
+        if (!Number.isFinite(n)) return '—';
+        return n + ' min';
+    }
+
+    function rastIndiceEtapaRegistro(reg, etapas) {
+        if (!reg || !etapas || !etapas.length) return -1;
+        for (let e = 0; e < etapas.length; e++) {
+            if (rastRegistroNaEtapa(reg, etapas[e])) return e;
+        }
+        return -1;
+    }
+
+    function rastFatiaTemEtapaFluxo(fatia, etapas) {
+        return (fatia || []).some(function (r) {
+            return rastIndiceEtapaRegistro(r, etapas) >= 0;
+        });
+    }
+
+    /** Divide leituras da tag em ciclos do fluxo (homologado). */
+    function rastFatiarCiclos(regs, etapas) {
+        if (!regs || !regs.length || !etapas || !etapas.length) return [];
+
+        const segmentos = [];
+        let inicio = 0;
+        let pico = -1;
+
+        for (let i = 0; i < regs.length; i++) {
+            const idx = rastIndiceEtapaRegistro(regs[i], etapas);
+
+            if (idx >= 0 && pico >= 0 && idx < pico) {
+                const anteriores = regs.slice(inicio, i);
+                if (rastFatiaTemEtapaFluxo(anteriores, etapas)) segmentos.push(anteriores);
+                inicio = i;
+                pico = idx;
+                continue;
+            }
+
+            if (idx > pico) pico = idx;
+        }
+
+        const ultimos = regs.slice(inicio);
+        if (rastFatiaTemEtapaFluxo(ultimos, etapas)) segmentos.push(ultimos);
+
+        return segmentos;
+    }
+
+    function rastIndiceUltimaEtapa(regs, etapas) {
+        for (let i = regs.length - 1; i >= 0; i--) {
+            for (let e = 0; e < etapas.length; e++) {
+                if (rastRegistroNaEtapa(regs[i], etapas[e])) return e;
+            }
+        }
+        return -1;
+    }
+
+    function rastSequenceDoItem(item) {
+        if (!item) return '';
+        const vs = item.vinculos_device;
+        if (!Array.isArray(vs) || !vs.length) return '';
+        for (let i = 0; i < vs.length; i++) {
+            const d = String((vs[i] && vs[i].descricao) || '').trim();
+            if (d) return d;
+        }
+        return '';
+    }
+
+    function rastCliquePdiDoItem(item) {
+        if (!item) return null;
+        const vs = item.vinculos_device;
+        if (!Array.isArray(vs) || !vs.length) return null;
+
+        let melhor = null;
+        for (let i = 0; i < vs.length; i++) {
+            const v = vs[i];
+            if (!v || !v.button_click) continue;
+            const d = rastParseData(v.button_click);
+            if (!d) continue;
+            if (!melhor || d.getTime() > melhor.data.getTime()) {
+                melhor = {
+                    data: d,
+                    label: moment(d).format('DD/MM HH:mm:ss'),
+                    hora: moment(d).format('HH:mm'),
+                    id_mac: v.id_mac || '',
+                    sequence: String(v.descricao || '').trim()
+                };
+            }
+        }
+        return melhor;
+    }
+
+    function rastTituloTag(item, categoria, tag) {
+        if (categoria && categoria.descricao) return String(categoria.descricao).trim();
+        if (item) {
+            if (item.descricao) return item.descricao;
+            if (item.inf_compl1) return item.inf_compl1;
+        }
+        const t = tag ? String(tag) : '';
+        if (t.length > 8) return 'Tag …' + t.slice(-6);
+        return t || 'Sem tag';
+    }
+
+    function rastRefUltimaLeitura(reg) {
+        if (!reg) return null;
+        return rastParseData(reg.data_permanecia) || rastParseData(reg.data_registro);
+    }
+
+    /**
+     * Análise de um ciclo (homologado) + fechamento por intervalo_ausencia do gateway.
+     * ctx.mapaAusencia: { [id_gateway]: segundos }
+     */
+    function rastAnalisarTag(regs, fluxo, agora, numeroCiclo, ctx) {
+        ctx = ctx || {};
+        const mapaAusencia = ctx.mapaAusencia || {};
+        const item = ctx.item || null;
+        const categoria = ctx.categoria || null;
+
+        const etapas = rastOrdenarEtapas(fluxo);
+        if (!etapas.length || !regs || !regs.length) return null;
+
+        const ciclo = Math.max(1, Number(numeroCiclo) || 1);
+        const ultimaLeitura = rastParseData(regs[regs.length - 1] && regs[regs.length - 1].data_registro);
+        const etapaAtualIdx = rastIndiceUltimaEtapa(regs, etapas);
+
+        let primeiraComMatch = -1;
+        for (let pe = 0; pe < etapas.length; pe++) {
+            for (let ri = 0; ri < regs.length; ri++) {
+                if (rastRegistroNaEtapa(regs[ri], etapas[pe])) {
+                    primeiraComMatch = pe;
+                    break;
+                }
+            }
+            if (primeiraComMatch >= 0) break;
+        }
+        if (primeiraComMatch < 0) return null;
+
+        const visitas = [];
+        let cursor = 0;
+        let temDesvio = primeiraComMatch > 0;
+        let alertaGeral = false;
+        let encerradoAusencia = false;
+
+        function criarBase(idx, etapa) {
+            return {
+                numero: etapa.etapa_numero || (idx + 1),
+                nome: etapa.etapa_descricao || ('Etapa ' + (idx + 1)),
+                status: 'pendente',
+                chegada: null,
+                chegadaLabel: '—',
+                permanencia: null,
+                permanenciaLabel: '—',
+                maxPermanencia: Number(etapa.tempo_permanencia_maximo) || 0,
+                minPermanencia: Number(etapa.tempo_permanencia_minimo) || 0,
+                alertaPermanencia: false,
+                transitSeguinte: null,
+                transitLabel: '—',
+                maxTransit: 0,
+                alertaTransit: false,
+                direto: false,
+                badge: '',
+                fimNaEtapa: null,
+                encerradoAusencia: false
+            };
+        }
+
+        for (let e = 0; e < etapas.length; e++) {
+            const etapa = etapas[e];
+            const cell = criarBase(e, etapa);
+
+            if (e < primeiraComMatch) {
+                cell.status = 'pulada';
+                cell.badge = 'Etapa pulada';
+                visitas.push(cell);
+                continue;
+            }
+
+            let startIdx = -1;
+            for (let j = cursor; j < regs.length; j++) {
+                if (rastRegistroNaEtapa(regs[j], etapa)) {
+                    startIdx = j;
+                    break;
+                }
+            }
+
+            if (startIdx < 0) {
+                visitas.push(cell);
+                continue;
+            }
+
+            let endIdx = startIdx;
+            for (let k = startIdx + 1; k < regs.length; k++) {
+                if (rastRegistroNaEtapa(regs[k], etapa)) endIdx = k;
+            }
+
+            cell.chegada = regs[startIdx].data_registro;
+            cell.chegadaLabel = rastFormatHora(cell.chegada);
+            cell.fimNaEtapa = rastInstanteFimNaEtapa(regs[endIdx]);
+
+            let saida = null;
+            for (let s = endIdx + 1; s < regs.length; s++) {
+                if (!rastRegistroNaEtapa(regs[s], etapa)) {
+                    saida = regs[s].data_registro;
+                    cursor = s;
+                    break;
+                }
+            }
+
+            if (!saida && (e === etapaAtualIdx || endIdx === regs.length - 1)) {
+                const regFim = regs[endIdx];
+                const ref = rastRefUltimaLeitura(regFim);
+                const idGw = rastStrId(regFim && regFim.id_gateway);
+                const ausenciaSeg = idGw ? (Number(mapaAusencia[idGw]) || 0) : 0;
+                const gapSeg = (ref && agora)
+                    ? Math.floor((agora.getTime() - ref.getTime()) / 1000)
+                    : 0;
+
+                // Sem leitura além de intervalo_ausencia → encerra (não exibe "Aqui agora")
+                if (ausenciaSeg > 0 && ref && gapSeg > ausenciaSeg) {
+                    saida = ref;
+                    cell.status = 'ok';
+                    cell.badge = '';
+                    cell.encerradoAusencia = true;
+                    encerradoAusencia = true;
+                    cursor = endIdx + 1;
+                } else {
+                    saida = agora;
+                    cell.status = 'aqui';
+                    cell.badge = 'Aqui agora';
+                    cursor = (endIdx === regs.length - 1) ? regs.length : (endIdx + 1);
+                }
+            } else if (saida) {
+                if (e < etapaAtualIdx || (e === etapaAtualIdx && saida !== agora)) {
+                    cell.status = 'ok';
+                }
+                cursor = Math.max(cursor, endIdx + 1);
+            }
+
+            cell.permanencia = rastMinutosEntre(cell.chegada, saida || agora);
+            cell.permanenciaLabel = rastFmtMinutos(cell.permanencia);
+
+            if (cell.maxPermanencia > 0 && cell.permanencia != null && cell.permanencia > cell.maxPermanencia) {
+                cell.alertaPermanencia = true;
+                cell.status = cell.status === 'aqui' ? 'alerta' : (cell.status === 'ok' ? 'alerta' : cell.status);
+                alertaGeral = true;
+            }
+
+            visitas.push(cell);
+        }
+
+        for (let t = 0; t < visitas.length - 1; t++) {
+            const prox = visitas[t + 1];
+            if (!prox.chegada || prox.status === 'pendente') continue;
+
+            let origemIdx = t;
+            while (
+                origemIdx >= 0 &&
+                (visitas[origemIdx].status === 'pulada' ||
+                    visitas[origemIdx].status === 'pendente' ||
+                    !visitas[origemIdx].chegada)
+            ) {
+                origemIdx--;
+            }
+            if (origemIdx < 0) continue;
+
+            const origem = visitas[origemIdx];
+            const etapaOrigem = etapas[origemIdx];
+            origem.maxTransit = Number(etapaOrigem.tempo_descolamento_proxima_etapa) || 0;
+
+            const pulou = (t + 1 - origemIdx) > 1;
+            const fimOrigem = origem.fimNaEtapa || origem.chegada;
+
+            origem.transitSeguinte = rastMinutosEntre(fimOrigem, prox.chegada);
+            origem.transitLabel = rastFmtMinutos(origem.transitSeguinte) + (pulou ? ' · direto' : '');
+            if (pulou) prox.direto = true;
+
+            if (origem.maxTransit > 0 && origem.transitSeguinte != null && origem.transitSeguinte > origem.maxTransit) {
+                origem.alertaTransit = true;
+                alertaGeral = true;
+            }
+        }
+
+        const visitadas = visitas.filter(function (v) {
+            return v.status !== 'pendente' && v.status !== 'pulada';
+        }).length;
+        const concluiuUltima = visitas.length && visitas[visitas.length - 1].status === 'ok';
+        const pct = etapas.length ? Math.round((visitadas / etapas.length) * 100) : 0;
+
+        const encerrado = concluiuUltima ||
+            (etapaAtualIdx === etapas.length - 1 && visitas[etapas.length - 1] &&
+                (visitas[etapas.length - 1].status === 'ok' || visitas[etapas.length - 1].encerradoAusencia));
+        let statusGeral = '';
+        if (encerrado && (temDesvio || alertaGeral)) statusGeral = 'Encerrado com desvio';
+        else if (encerrado) statusGeral = 'Encerrado';
+        else if (alertaGeral) statusGeral = 'Em alerta';
+
+        const t0 = rastParseData(regs[0].data_registro);
+        const chaveCiclo = String(regs[0].tag) + '-c' + ciclo + '-' + (t0 ? t0.getTime() : regs[0]._id || '');
+        const cliquePdi = rastCliquePdiDoItem(item);
+
+        let idxUltimaVisitada = -1;
+        for (let ui = visitas.length - 1; ui >= 0; ui--) {
+            if (visitas[ui].status !== 'pendente' && visitas[ui].status !== 'pulada') {
+                idxUltimaVisitada = ui;
+                break;
+            }
+        }
+        if (idxUltimaVisitada < 0 && visitas.length) idxUltimaVisitada = visitas.length - 1;
+
+        if (idxUltimaVisitada >= 0) {
+            visitas[idxUltimaVisitada].exibeCliquePdi = true;
+            visitas[idxUltimaVisitada].cliquePdi = cliquePdi;
+            visitas[idxUltimaVisitada].cliquePdiLabel = cliquePdi ? cliquePdi.hora : '';
+            if (cliquePdi) visitas[idxUltimaVisitada].badgeClique = 'PDI ' + cliquePdi.hora;
+        }
+
+        const aberto = visitas.some(function (v) {
+            return v.status === 'aqui' || (v.status === 'alerta' && v.badge === 'Aqui agora');
+        });
+
+        return {
+            tag: regs[0].tag,
+            chave: chaveCiclo,
+            titulo: rastTituloTag(item, categoria, regs[0].tag),
+            sequence: rastSequenceDoItem(item),
+            cliquePdi: cliquePdi,
+            ciclo: ciclo,
+            fluxoDescricao: (fluxo && fluxo.descricao) || 'Fluxo',
+            id_fluxo: fluxo && fluxo._id,
+            id_item: item && item._id,
+            id_categoria: (item && item.id_categoria) || (categoria && categoria._id) || null,
+            etapas: visitas,
+            totalEtapas: etapas.length,
+            visitadas: visitadas,
+            pct: pct,
+            ultimaLeitura: ultimaLeitura,
+            ultimaLeituraLabel: rastFormatHora(ultimaLeitura),
+            statusGeral: statusGeral,
+            etapaAtualIdx: etapaAtualIdx,
+            temDesvio: temDesvio || alertaGeral,
+            aberto: aberto,
+            encerrado_ausencia: encerradoAusencia,
+            ids_registros: regs.map(function (r) { return r && r._id; }).filter(Boolean)
+        };
+    }
+
+    function rastMontarLinhasTag(regs, fluxo, agora, ctx) {
+        const etapasFluxo = rastOrdenarEtapas(fluxo);
+        const fatias = rastFatiarCiclos(regs, etapasFluxo);
+        const linhas = [];
+
+        if (!fatias.length) {
+            const linhaUnica = rastAnalisarTag(regs, fluxo, agora, 1, ctx);
+            if (linhaUnica) linhas.push(linhaUnica);
+            return linhas;
+        }
+
+        fatias.forEach(function (fatia, idx) {
+            const linha = rastAnalisarTag(fatia, fluxo, agora, idx + 1, ctx);
+            if (linha) linhas.push(linha);
+        });
+        return linhas;
+    }
+
+    async function rastCarregarMapaAusencia(idGateways) {
+        const ids = Array.from(new Set((idGateways || []).map(rastStrId).filter(Boolean)));
+        const mapa = {};
+        if (!ids.length) return mapa;
+        const gws = await Gateway.find({ _id: { $in: ids } }).select('_id intervalo_ausencia').lean();
+        (gws || []).forEach(function (g) {
+            mapa[rastStrId(g._id)] = Number(g.intervalo_ausencia) || 0;
+        });
+        return mapa;
+    }
+
+    async function sincronizarRastreamentoPorTag(opts) {
+        opts = opts || {};
+        const TrackingFluxo = require('../models/trackingfluxo');
+        const TrackingRastreamento = require('../models/trackingrastreamento');
+        const Categoria = require('../models/categoria');
+
+        const idConta = rastStrId(opts.idConta);
+        const tag = formatarTagLeitura(opts.tag);
+        if (!idConta || !tag) return { ok: false, message: 'idConta/tag obrigatórios' };
+
+        const janelaHoras = Number(opts.janelaHoras) > 0
+            ? Number(opts.janelaHoras)
+            : RASTREAMENTO_JANELA_HORAS_DEFAULT;
+        const desde = moment().subtract(janelaHoras, 'hours').toDate();
+        const agora = new Date();
+
+        const regs = await Registro.find({
+            id_conta: idConta,
+            tag: tag,
+            data_registro: { $gte: desde }
+        })
+            .sort({ data_registro: 1 })
+            .lean();
+
+        if (!regs.length) {
+            return { ok: true, linhas: 0 };
+        }
+
+        let item = await Item.findOne({ tag: tag, id_conta: idConta }).lean();
+        if (!item && regs[regs.length - 1].id_item) {
+            item = await Item.findOne({ _id: regs[regs.length - 1].id_item, id_conta: idConta }).lean();
+        }
+
+        const idCategoria = rastStrId((item && item.id_categoria) || regs[regs.length - 1].id_categoria);
+        let categoria = null;
+        if (idCategoria) {
+            categoria = await Categoria.findOne({ _id: idCategoria, id_conta: idConta }).lean();
+        }
+
+        const fluxos = await TrackingFluxo.find({ id_conta: idConta }).lean();
+        const ativos = (fluxos || []).filter(rastFluxoAtivo);
+        let fluxo = null;
+        for (let i = 0; i < ativos.length; i++) {
+            const fc = rastStrId(ativos[i].id_categoria);
+            if (!fc || fc === idCategoria) {
+                fluxo = ativos[i];
+                break;
+            }
+        }
+        if (!fluxo && ativos.length === 1) fluxo = ativos[0];
+        if (!fluxo) return { ok: true, linhas: 0, message: 'sem fluxo' };
+
+        const idGws = regs.map(function (r) { return r.id_gateway; });
+        const mapaAusencia = await rastCarregarMapaAusencia(idGws);
+
+        const ctx = { item: item, categoria: categoria, mapaAusencia: mapaAusencia };
+        const linhas = rastMontarLinhasTag(regs, fluxo, agora, ctx);
+
+        for (let i = 0; i < linhas.length; i++) {
+            const linha = linhas[i];
+            const payload = {
+                id_conta: idConta,
+                id_fluxo: rastStrId(linha.id_fluxo || fluxo._id),
+                id_item: rastStrId(linha.id_item || (item && item._id)),
+                id_categoria: rastStrId(linha.id_categoria || idCategoria),
+                tag: linha.tag,
+                chave: linha.chave,
+                ciclo: linha.ciclo,
+                titulo: linha.titulo,
+                sequence: linha.sequence || '',
+                fluxoDescricao: linha.fluxoDescricao,
+                statusGeral: linha.statusGeral || '',
+                pct: linha.pct || 0,
+                visitadas: linha.visitadas || 0,
+                totalEtapas: linha.totalEtapas || 0,
+                etapaAtualIdx: linha.etapaAtualIdx,
+                temDesvio: !!linha.temDesvio,
+                etapas: linha.etapas || [],
+                cliquePdi: linha.cliquePdi || null,
+                ultimaLeitura: linha.ultimaLeitura || null,
+                ultimaLeituraLabel: linha.ultimaLeituraLabel || '',
+                ids_registros: linha.ids_registros || [],
+                aberto: !!linha.aberto,
+                encerrado_ausencia: !!linha.encerrado_ausencia
+            };
+
+            await TrackingRastreamento.findOneAndUpdate(
+                { id_conta: idConta, chave: linha.chave },
+                { $set: payload },
+                { upsert: true, new: true, setDefaultsOnInsert: true }
+            );
+        }
+
+        return { ok: true, linhas: linhas.length, chaves: linhas.map(function (l) { return l.chave; }) };
+    }
+
+    async function sweepRastreamentoAusencia() {
+        if (_sweepRastreamentoRodando.v) return;
+        _sweepRastreamentoRodando.v = true;
+        try {
+            const TrackingRastreamento = require('../models/trackingrastreamento');
+            const abertos = await TrackingRastreamento.find({ aberto: true })
+                .select('id_conta tag')
+                .limit(200)
+                .lean();
+
+            const vistos = {};
+            for (let i = 0; i < abertos.length; i++) {
+                const doc = abertos[i];
+                const k = rastStrId(doc.id_conta) + '::' + String(doc.tag || '').trim();
+                if (!k || vistos[k]) continue;
+                vistos[k] = true;
+                try {
+                    await sincronizarRastreamentoPorTag({
+                        idConta: doc.id_conta,
+                        tag: doc.tag,
+                        janelaHoras: RASTREAMENTO_JANELA_HORAS_DEFAULT
+                    });
+                } catch (eTag) {
+                    console.error(
+                        '[tracking] sweep rastreamento tag:',
+                        eTag && eTag.message ? eTag.message : eTag
+                    );
+                }
+            }
+        } catch (err) {
+            console.error(
+                '[tracking] sweep rastreamento:',
+                err && err.message ? err.message : err
+            );
+        } finally {
+            _sweepRastreamentoRodando.v = false;
+        }
+    }
+
+    setInterval(sweepRastreamentoAusencia, RASTREAMENTO_SWEEP_MS);
 
 };
