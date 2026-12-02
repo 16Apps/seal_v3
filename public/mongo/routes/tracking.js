@@ -2181,51 +2181,36 @@ module.exports = (app, dbConnection) => {
                 item = primario;
             }
 
-            if (!item.id_categoria) {
-                return {
-                    success: true,
-                    ignored: true,
-                    message: 'Item sem categoria — TrackingFluxo não aplicável',
-                    tag,
-                    tokem,
-                    id_item: item._id
-                };
+            // Fluxo opcional: sem fluxo ativo, ainda endereça no local do gateway
+            let fluxo = null;
+            if (item.id_categoria) {
+                const fluxos = await TrackingFluxo.find({
+                    id_conta: gateway.id_conta,
+                    id_categoria: item.id_categoria
+                }).lean();
+                const fluxosAtivos = (fluxos || []).filter(fluxoAtivoLocal);
+                fluxo = fluxosAtivos[0] || null;
+                if (fluxo && (!Array.isArray(fluxo.etapas) || !fluxo.etapas.length)) {
+                    fluxo = null;
+                }
             }
 
-            const fluxos = await TrackingFluxo.find({
-                id_conta: gateway.id_conta,
-                id_categoria: item.id_categoria
-            }).lean();
-
-            const fluxosAtivos = (fluxos || []).filter(fluxoAtivoLocal);
-            const fluxo = fluxosAtivos[0] || null;
-
-            if (!fluxo || !Array.isArray(fluxo.etapas) || !fluxo.etapas.length) {
-                return {
-                    success: true,
-                    ignored: true,
-                    message: 'Sem TrackingFluxo ativo para a categoria do item',
-                    tag,
-                    tokem,
-                    id_item: item._id,
-                    id_categoria: item.id_categoria
-                };
-            }
-
-            const etapaOk = fluxo.etapas.some(function (et) {
-                return gatewayBateEtapa(gateway, et);
-            });
-            if (!etapaOk) {
-                return {
-                    success: true,
-                    ignored: true,
-                    message: 'Gateway fora dos endereços do TrackingFluxo da categoria',
-                    tag,
-                    tokem,
-                    id_gateway: gateway._id,
-                    id_fluxo: fluxo._id,
-                    id_categoria: item.id_categoria
-                };
+            if (fluxo) {
+                const etapaOk = fluxo.etapas.some(function (et) {
+                    return gatewayBateEtapa(gateway, et);
+                });
+                if (!etapaOk) {
+                    return {
+                        success: true,
+                        ignored: true,
+                        message: 'Gateway fora dos endereços do TrackingFluxo da categoria',
+                        tag,
+                        tokem,
+                        id_gateway: gateway._id,
+                        id_fluxo: fluxo._id,
+                        id_categoria: item.id_categoria
+                    };
+                }
             }
 
             const loc = resolverLocalizacao(body, gateway);
@@ -2287,17 +2272,19 @@ module.exports = (app, dbConnection) => {
                 });
             }
 
-            // Persiste snapshot do board de rastreamento (regras homologadas)
-            void sincronizarRastreamentoPorTag({
-                idConta: gateway.id_conta,
-                tag: tag,
-                janelaHoras: 48
-            }).catch(function (errSync) {
-                console.error(
-                    '[tracking] sync rastreamento:',
-                    errSync && errSync.message ? errSync.message : errSync
-                );
-            });
+            // Board de rastreamento só com fluxo ativo
+            if (fluxo) {
+                void sincronizarRastreamentoPorTag({
+                    idConta: gateway.id_conta,
+                    tag: tag,
+                    janelaHoras: 48
+                }).catch(function (errSync) {
+                    console.error(
+                        '[tracking] sync rastreamento:',
+                        errSync && errSync.message ? errSync.message : errSync
+                    );
+                });
+            }
 
             return {
                 success: true,
@@ -2311,11 +2298,12 @@ module.exports = (app, dbConnection) => {
                 gap_segundos: tol.gap,
                 intervalo_ausencia: ausenciaSeg,
                 limiar_rssi: limiar,
-                id_fluxo: fluxo._id,
-                fluxo_descricao: fluxo.descricao || '',
+                via_fluxo: !!fluxo,
+                id_fluxo: fluxo ? fluxo._id : null,
+                fluxo_descricao: fluxo ? (fluxo.descricao || '') : '',
                 id_gateway: gateway._id,
                 id_item: item._id,
-                id_categoria: item.id_categoria,
+                id_categoria: item.id_categoria || null,
                 tag,
                 tokem,
                 registro: aplicado && aplicado.registro
