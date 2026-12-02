@@ -384,13 +384,13 @@
     <div class="card pom-panel mb-3">
       <div class="card-body">
         <div class="rast-toolbar">
-          <div style="min-width: 200px;">
-            <div class="lbl">Fluxo</div>
+          <div style="min-width: 260px;">
+            <div class="lbl">Item</div>
             <select class="form-select pom-input-pedido"
-                    ng-model="_fluxoId"
-                    ng-change="onMudarFluxo()"
-                    ng-options="f._id as f.descricao for f in _fluxos">
-              <option value="">Todos / por categoria</option>
+                    ng-model="_itemId"
+                    ng-change="onMudarItem()"
+                    ng-options="i._id as labelItem(i) for i in _itens">
+              <option value="">Todos os itens</option>
             </select>
           </div>
           <div style="width: 140px;">
@@ -439,15 +439,11 @@
       </div>
     </div>
 
-    <div ng-show="!_fluxos.length && !_carregando" class="card pom-panel">
+    <div ng-show="!_linhas.length && !_carregando" class="card pom-panel">
       <div class="card-body pom-empty">
-        Nenhum fluxo ativo cadastrado. Configure em <a href="/trackingfluxo" class="text-info">Fluxos de Tracking</a>.
-      </div>
-    </div>
-
-    <div ng-show="_fluxos.length && !_linhas.length && !_carregando" class="card pom-panel">
-      <div class="card-body pom-empty">
-        Nenhum ciclo persistido nas últimas {{ _janelaHoras }} horas. Os dados são gerados pelo tracking ao processar leituras.
+        Nenhum ciclo persistido nas últimas {{ _janelaHoras }} horas
+        <span ng-if="_itemId"> para o item selecionado</span>.
+        Os dados são gerados pelo tracking ao processar leituras.
       </div>
     </div>
 

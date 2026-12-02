@@ -2,8 +2,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
 
     $scope._regConta = {};
     $scope._regColaborador = {};
-    $scope._fluxos = [];
-    $scope._fluxoId = '';
+    $scope._itens = [];
+    $scope._itemId = '';
     $scope._linhas = [];
     $scope._carregando = false;
     $scope._erro = '';
@@ -41,11 +41,15 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return isNaN(d.getTime()) ? null : d;
     }
 
-    function fluxoAtivo(f) {
-        if (!f) return false;
-        var a = f.ativo;
-        return a === 1 || a === '1' || a === true;
+    function labelItem(item) {
+        if (!item) return '';
+        var desc = String(item.descricao || '').trim();
+        var tag = String(item.tag || '').trim();
+        if (desc && tag) return desc + ' · ' + tag;
+        return desc || tag || strId(item._id);
     }
+
+    $scope.labelItem = labelItem;
 
     /** Normaliza doc persistido (TrackingRastreamento) para o template. */
     function docParaLinha(doc) {
@@ -60,6 +64,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
             ciclo: doc.ciclo || 1,
             fluxoDescricao: doc.fluxoDescricao || 'Fluxo',
             id_fluxo: doc.id_fluxo,
+            id_item: doc.id_item,
             etapas: etapas,
             totalEtapas: doc.totalEtapas != null ? doc.totalEtapas : etapas.length,
             visitadas: doc.visitadas || 0,
@@ -148,7 +153,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         }
     };
 
-    $scope.onMudarFluxo = function () {
+    $scope.onMudarItem = function () {
         $scope.onAtualizar();
     };
 
@@ -256,16 +261,16 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         }
 
         var csv = '\uFEFF' + montarLinhasCsv(linhas);
-        var nomeFluxo = 'fluxo';
-        if ($scope._fluxoId) {
-            var f = ($scope._fluxos || []).find(function (x) {
-                return String(x._id) === String($scope._fluxoId);
+        var nomeItem = 'item';
+        if ($scope._itemId) {
+            var it = ($scope._itens || []).find(function (x) {
+                return String(x._id) === String($scope._itemId);
             });
-            if (f && f.descricao) {
-                nomeFluxo = String(f.descricao).replace(/[^\w\-]+/g, '_').slice(0, 40);
+            if (it) {
+                nomeItem = String(labelItem(it)).replace(/[^\w\-]+/g, '_').slice(0, 40) || 'item';
             }
         }
-        var nome = 'rastreamento_' + nomeFluxo + '_' + moment().format('YYYYMMDD_HHmmss') + '.csv';
+        var nome = 'rastreamento_' + nomeItem + '_' + moment().format('YYYYMMDD_HHmmss') + '.csv';
 
         var url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
         var a = document.createElement('a');
@@ -298,8 +303,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         url += '&ultimaLeitura=*gte' + encodeURIComponent(desde);
         url += '&_sort=ultimaLeitura';
         url += '&limit=' + limite;
-        if ($scope._fluxoId) {
-            url += '&id_fluxo=' + encodeURIComponent($scope._fluxoId);
+        if ($scope._itemId) {
+            url += '&id_item=' + encodeURIComponent($scope._itemId);
         }
 
         return uteisService.getBase(url)
@@ -318,19 +323,23 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
             });
     };
 
-    $scope.onCarregarFluxos = function () {
+    $scope.onCarregarItens = function () {
         var idConta = $scope._regConta && $scope._regConta._id;
         if (!idConta) return Promise.resolve();
-        var url = '/_bd?c=trackingfluxo&id_conta=' + encodeURIComponent(idConta) + '&_sort=descricao';
+        var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
+            + '&status=ativo&_sort=descricao&limit=5000';
         return uteisService.getBase(url)
             .then(function (res) {
-                $scope._fluxos = (Array.isArray(res) ? res : []).filter(fluxoAtivo);
-                if (!$scope._fluxoId && $scope._fluxos.length === 1) {
-                    $scope._fluxoId = $scope._fluxos[0]._id;
+                var lista = Array.isArray(res) ? res : [];
+                $scope._itens = lista.filter(function (it) {
+                    return it && strId(it.id_conta) === strId(idConta);
+                });
+                if (!$scope._itemId && $scope._itens.length === 1) {
+                    $scope._itemId = $scope._itens[0]._id;
                 }
             })
             .catch(function () {
-                $scope._erro = 'Não foi possível carregar os fluxos de tracking.';
+                $scope._erro = 'Não foi possível carregar os itens.';
             });
     };
 
@@ -366,7 +375,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
             $scope.$applyAsync(atualizarRelogio);
         }, 1000);
 
-        $scope.onCarregarFluxos()
+        $scope.onCarregarItens()
             .then(function () { return $scope.onAtualizar(); })
             .finally(function () {
                 agendarPoll();
