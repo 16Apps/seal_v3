@@ -2373,6 +2373,205 @@ module.exports = (app, dbConnection) => {
         }
     });
 
+    /**
+     * API cliente: ciclos de rastreamento (TrackingRastreamento) sem _ids internos.
+     * Params (query GET ou body POST):
+     * - tokem_id_seal (= id_conta)
+     * - data_inicio / data_fim (ISO ou YYYY-MM-DD HH:mm:ss) — filtra ultima_leitura
+     * - tag (opcional), limite (opcional, default 500)
+     */
+    function parseFiltroDataRastreamentoApi(raw) {
+        if (!raw && raw !== 0) return null;
+        if (raw instanceof Date && !isNaN(raw.getTime())) return raw;
+        const str = String(raw).trim();
+        if (!str) return null;
+        const mLocal = moment(str, 'YYYY-MM-DD HH:mm:ss', true);
+        if (mLocal.isValid()) return mLocal.utcOffset(-3, true).toDate();
+        const mIso = moment(str);
+        if (mIso.isValid()) return mIso.toDate();
+        return null;
+    }
+
+    function etapaParaApiCliente(et) {
+        if (!et) return null;
+        const clique = et.cliquePdi || null;
+        return {
+            numero: et.numero != null ? et.numero : null,
+            nome: et.nome || '',
+            status: et.status || 'pendente',
+            badge: et.badge || '',
+            chegada: et.chegadaLabel || '—',
+            chegada_em: et.chegada || null,
+            permanencia: et.permanenciaLabel || '—',
+            permanencia_minutos: et.permanencia != null ? et.permanencia : null,
+            max_permanencia_minutos: et.maxPermanencia != null ? et.maxPermanencia : 0,
+            min_permanencia_minutos: et.minPermanencia != null ? et.minPermanencia : 0,
+            alerta_permanencia: !!et.alertaPermanencia,
+            deslocamento_proxima: et.transitLabel || '—',
+            deslocamento_proxima_minutos: et.transitSeguinte != null ? et.transitSeguinte : null,
+            max_deslocamento_minutos: et.maxTransit != null ? et.maxTransit : 0,
+            alerta_deslocamento: !!et.alertaTransit,
+            direto: !!et.direto,
+            concluido_por_ausencia: !!et.encerradoAusencia,
+            clique_pdi: clique
+                ? {
+                    hora: clique.hora || '',
+                    data: clique.label || '',
+                    sequence: clique.sequence || '',
+                    id_mac: clique.id_mac || ''
+                }
+                : (et.exibeCliquePdi ? { hora: '—', data: '', sequence: '', id_mac: '' } : null)
+        };
+    }
+
+    function cicloParaApiCliente(doc) {
+        if (!doc) return null;
+        const etapas = Array.isArray(doc.etapas)
+            ? doc.etapas.map(etapaParaApiCliente).filter(Boolean)
+            : [];
+        const clique = doc.cliquePdi || null;
+        return {
+            titulo: doc.titulo || doc.tag || '—',
+            ciclo: doc.ciclo != null ? doc.ciclo : 1,
+            tag: doc.tag || '',
+            sequence: doc.sequence || '',
+            fluxo: doc.fluxoDescricao || '',
+            status_geral: doc.statusGeral || '',
+            tem_desvio: !!doc.temDesvio,
+            aberto: !!doc.aberto,
+            encerrado_por_ausencia: !!doc.encerrado_ausencia,
+            ultima_leitura: doc.ultimaLeituraLabel || '',
+            ultima_leitura_em: doc.ultimaLeitura || null,
+            progresso: {
+                visitadas: doc.visitadas != null ? doc.visitadas : 0,
+                total_etapas: doc.totalEtapas != null ? doc.totalEtapas : etapas.length,
+                pct: doc.pct != null ? doc.pct : 0,
+                texto: (doc.visitadas != null ? doc.visitadas : 0) + '/' +
+                    (doc.totalEtapas != null ? doc.totalEtapas : etapas.length) +
+                    ' · ' + (doc.pct != null ? doc.pct : 0) + '%'
+            },
+            clique_pdi: clique
+                ? {
+                    hora: clique.hora || '',
+                    data: clique.label || '',
+                    sequence: clique.sequence || '',
+                    id_mac: clique.id_mac || ''
+                }
+                : null,
+            etapas: etapas
+        };
+    }
+
+    async function consultarRastreamentoApiCliente(params) {
+        params = params || {};
+        const TrackingRastreamento = require('../models/trackingrastreamento');
+        const Conta = require('../models/conta');
+
+        const tokemIdSeal = String(params.tokem_id_seal || params.id_conta || '').trim();
+        if (!tokemIdSeal) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'Informe tokem_id_seal (id da conta Seal).'
+                }
+            };
+        }
+
+        const conta = await Conta.findById(tokemIdSeal).select('_id').lean();
+        if (!conta) {
+            return {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    message: 'Conta não encontrada para o tokem_id_seal informado.'
+                }
+            };
+        }
+
+        const dataInicio = parseFiltroDataRastreamentoApi(params.data_inicio || params.desde);
+        const dataFim = parseFiltroDataRastreamentoApi(params.data_fim || params.ate);
+        if (!dataInicio || !dataFim) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'Informe data_inicio e data_fim (ISO ou YYYY-MM-DD HH:mm:ss).'
+                }
+            };
+        }
+        if (dataInicio.getTime() > dataFim.getTime()) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'data_inicio não pode ser maior que data_fim.'
+                }
+            };
+        }
+
+        let limite = parseInt(params.limite || params.limit, 10);
+        if (!Number.isFinite(limite) || limite <= 0) limite = 500;
+        if (limite > 2000) limite = 2000;
+
+        const filtro = {
+            id_conta: tokemIdSeal,
+            ultimaLeitura: { $gte: dataInicio, $lte: dataFim }
+        };
+        const tagFiltro = String(params.tag || '').trim();
+        if (tagFiltro) filtro.tag = tagFiltro;
+
+        const docs = await TrackingRastreamento.find(filtro)
+            .sort({ ultimaLeitura: -1 })
+            .limit(limite)
+            .lean();
+
+        const ciclos = (docs || []).map(cicloParaApiCliente).filter(Boolean);
+
+        return {
+            statusCode: 200,
+            body: {
+                success: true,
+                tokem_id_seal: tokemIdSeal,
+                filtro: {
+                    data_inicio: dataInicio,
+                    data_fim: dataFim,
+                    tag: tagFiltro || null
+                },
+                total: ciclos.length,
+                ciclos: ciclos
+            }
+        };
+    }
+
+    app.get('/_bd/tracking/rastreamento', async (req, res) => {
+        try {
+            const out = await consultarRastreamentoApiCliente(req.query || {});
+            return res.status(out.statusCode).json(out.body);
+        } catch (err) {
+            console.error('[tracking/rastreamento GET] erro:', err);
+            return res.status(500).json({
+                success: false,
+                message: 'Erro ao consultar rastreamento',
+                error: err && err.message
+            });
+        }
+    });
+
+    app.post('/_bd/tracking/rastreamento', async (req, res) => {
+        try {
+            const out = await consultarRastreamentoApiCliente(Object.assign({}, req.query || {}, req.body || {}));
+            return res.status(out.statusCode).json(out.body);
+        } catch (err) {
+            console.error('[tracking/rastreamento POST] erro:', err);
+            return res.status(500).json({
+                success: false,
+                message: 'Erro ao consultar rastreamento',
+                error: err && err.message
+            });
+        }
+    });
+
     setInterval(sweepJanelasMemoria, SWEEP_JANELA_MS);
 
     setInterval(function () {
