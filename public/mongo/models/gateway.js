@@ -66,7 +66,7 @@ const GatewaySchema = new mongoose.Schema({
     dados: [{
         _id: { type: String, default: shortid.generate },
         data: { type: Date },
-        descricao: { type: String, default: '' ,enum: ['bateria', 'wifi', 'temperatura']},
+        descricao: { type: String, default: '' ,enum: ['bateria', 'wifi', 'temperatura', 'leitura_tag']},
         valor: { type: String },
     }],
 

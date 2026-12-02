@@ -65,6 +65,7 @@ app.controller('gatewayCtrl', function ($scope, $http, $timeout, params, uteisSe
         $scope.onCarregaRegistros();
     });
 
+    
     $scope.onCarregaRegistros = async function () {
 
         let _url = '/_bd?c=gateway&id_conta=' + $scope._regConta._id

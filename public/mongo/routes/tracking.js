@@ -2074,6 +2074,42 @@ module.exports = (app, dbConnection) => {
                 };
             }
 
+            // Atualiza dados do gateway: última leitura de tag + RSSI
+            try {
+                const valorRssi = String(
+                    Number.isFinite(rssiNum) ? rssiNum : (body.rssi != null ? body.rssi : '')
+                );
+                const updLeitura = await Gateway.updateOne(
+                    { _id: gateway._id, 'dados.descricao': 'leitura_tag' },
+                    {
+                        $set: {
+                            'dados.$.valor': valorRssi,
+                            'dados.$.data': dataLeitura,
+                            registro_leitura: dataLeitura
+                        }
+                    }
+                );
+                const bateu = (updLeitura.matchedCount || updLeitura.n || 0) > 0;
+                if (!bateu) {
+                    await Gateway.updateOne(
+                        { _id: gateway._id },
+                        {
+                            $set: { registro_leitura: dataLeitura },
+                            $push: {
+                                dados: {
+                                    _id: shortid.generate(),
+                                    data: dataLeitura,
+                                    descricao: 'leitura_tag',
+                                    valor: valorRssi
+                                }
+                            }
+                        }
+                    );
+                }
+            } catch (eDados) {
+                console.error('[tracking_fluxo] dados leitura_tag:', eDados && eDados.message);
+            }
+
             const limiar = limiarRssiGateway(gateway.intervalo_reg_rssi);
             if (limiar != null) {
                 if (!Number.isFinite(rssiNum) || rssiNum < limiar) {
