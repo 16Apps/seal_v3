@@ -15,6 +15,8 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     $scope._pausado = false;
     /** Itens da conta logada indexados por tag (evita id_item de outra conta no populate). */
     $scope._itensPorTag = {};
+    /** Categorias da conta logada indexadas por _id (título = categoria.descricao). */
+    $scope._categoriasPorId = {};
 
     var timerPoll = null;
     var timerRelogio = null;
@@ -200,13 +202,23 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         return null;
     }
 
+    function categoriaPertenceContaAtual(cat) {
+        if (!cat || typeof cat !== 'object') return false;
+        var idConta = strId($scope._regConta && $scope._regConta._id);
+        if (!idConta) return false;
+        var idCatConta = strId(cat.id_conta);
+        if (!idCatConta) return false;
+        return idCatConta === idConta;
+    }
+
     /**
-     * Carrega itens da conta logada e indexa pelas tags presentes nos registros.
-     * Uma query por conta (match no cliente) — evita falha do filtro tag com ":" e item de outra conta.
+     * Carrega itens + categorias da conta logada.
+     * Título no rastreamento usa categoria.descricao (igual relatório de registros).
      */
     function sincronizarItensPorTag(regs) {
         var idConta = strId($scope._regConta && $scope._regConta._id);
         $scope._itensPorTag = {};
+        $scope._categoriasPorId = {};
         if (!idConta) return Promise.resolve();
 
         var tagsMap = {};
@@ -217,28 +229,61 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         });
         if (!Object.keys(tagsMap).length) return Promise.resolve();
 
-        var url = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
-            + '&_sort=descricao&limit=5000';
+        var urlItens = '/_bd?c=item&id_conta=' + encodeURIComponent(idConta)
+            + '&pop=id_categoria&_sort=descricao&limit=5000';
+        var urlCats = '/_bd?c=categoria&id_conta=' + encodeURIComponent(idConta)
+            + '&_sort=descricao&limit=2000';
 
-        return uteisService.getBase(url)
-            .then(function (res) {
-                var arr = Array.isArray(res) ? res : [];
-                arr.forEach(function (it) {
-                    if (!itemPertenceContaAtual(it)) return;
-                    var k = normalizarTagKey(it.tag);
-                    if (!k || !tagsMap[k]) return;
-                    // Primeiro match por tag; não sobrescreve se já houver
-                    if (!$scope._itensPorTag[k]) $scope._itensPorTag[k] = it;
-                });
-            })
-            .catch(function () {
-                $scope._itensPorTag = {};
+        return Promise.all([
+            uteisService.getBase(urlItens).catch(function () { return []; }),
+            uteisService.getBase(urlCats).catch(function () { return []; })
+        ]).then(function (pair) {
+            var itens = Array.isArray(pair[0]) ? pair[0] : [];
+            var cats = Array.isArray(pair[1]) ? pair[1] : [];
+
+            cats.forEach(function (c) {
+                if (!categoriaPertenceContaAtual(c) || !c._id) return;
+                $scope._categoriasPorId[strId(c._id)] = c;
             });
+
+            itens.forEach(function (it) {
+                if (!itemPertenceContaAtual(it)) return;
+                var k = normalizarTagKey(it.tag);
+                if (!k || !tagsMap[k]) return;
+                if (!$scope._itensPorTag[k]) $scope._itensPorTag[k] = it;
+            });
+        }).catch(function () {
+            $scope._itensPorTag = {};
+            $scope._categoriasPorId = {};
+        });
+    }
+
+    /** Descrição da categoria (conta atual) — mesma regra visual do relatório de registros. */
+    function descricaoCategoria(reg, item) {
+        var cat = reg && reg.id_categoria;
+        if (cat && typeof cat === 'object' && cat.descricao && categoriaPertenceContaAtual(cat)) {
+            return String(cat.descricao).trim();
+        }
+
+        cat = item && item.id_categoria;
+        if (cat && typeof cat === 'object' && cat.descricao && categoriaPertenceContaAtual(cat)) {
+            return String(cat.descricao).trim();
+        }
+
+        var idCat = strId(reg && reg.id_categoria) || strId(item && item.id_categoria);
+        if (idCat && $scope._categoriasPorId[idCat] && $scope._categoriasPorId[idCat].descricao) {
+            return String($scope._categoriasPorId[idCat].descricao).trim();
+        }
+        return '';
     }
 
     function tituloTag(regs) {
         var reg = regs[regs.length - 1] || regs[0];
         var item = itemContaFromReg(reg);
+
+        var catDesc = descricaoCategoria(reg, item);
+        if (catDesc) return catDesc;
+
         if (item) {
             if (item.descricao) return item.descricao;
             if (item.inf_compl1) return item.inf_compl1;
