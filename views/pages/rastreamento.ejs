@@ -488,12 +488,12 @@
                   <i class="bi bi-check2"></i>
                 </span>
               </div>
-              <div class="rast-clique-pdi" ng-if="$first && et.cliquePdi"
+              <div class="rast-clique-pdi" ng-if="et.exibeCliquePdi && et.cliquePdi"
                    title="Clique PDI Sepioo {{ et.cliquePdi.label }}">
                 Clique PDI <strong>{{ et.cliquePdi.hora }}</strong>
                 <span ng-if="et.cliquePdi.sequence"> · {{ et.cliquePdi.sequence }}</span>
               </div>
-              <div class="rast-clique-pdi" ng-if="$first && !et.cliquePdi && (linha.sequence || et.status === 'aqui' || et.status === 'ok')">
+              <div class="rast-clique-pdi" ng-if="et.exibeCliquePdi && !et.cliquePdi && (linha.sequence || et.status === 'aqui' || et.status === 'ok' || et.status === 'alerta')">
                 Clique PDI <strong>—</strong>
               </div>
             </div>

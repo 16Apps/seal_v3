@@ -505,11 +505,21 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
         var chaveCiclo = String(regs[0].tag) + '-c' + ciclo + '-' + (t0 ? t0.getTime() : regs[0]._id || '');
         var cliquePdi = cliquePdiDoItem(regs);
 
-        // Clique PDI Sepioo na 1ª etapa (Sequenciamento) do fluxo
-        if (visitas.length) {
-            visitas[0].cliquePdi = cliquePdi;
-            visitas[0].cliquePdiLabel = cliquePdi ? cliquePdi.hora : '';
-            if (cliquePdi) visitas[0].badgeClique = 'PDI ' + cliquePdi.hora;
+        // Clique PDI Sepioo no último fluxo visitado (ex.: Área de Montagem)
+        var idxUltimaVisitada = -1;
+        for (var ui = visitas.length - 1; ui >= 0; ui--) {
+            if (visitas[ui].status !== 'pendente' && visitas[ui].status !== 'pulada') {
+                idxUltimaVisitada = ui;
+                break;
+            }
+        }
+        if (idxUltimaVisitada < 0 && visitas.length) idxUltimaVisitada = visitas.length - 1;
+
+        if (idxUltimaVisitada >= 0) {
+            visitas[idxUltimaVisitada].exibeCliquePdi = true;
+            visitas[idxUltimaVisitada].cliquePdi = cliquePdi;
+            visitas[idxUltimaVisitada].cliquePdiLabel = cliquePdi ? cliquePdi.hora : '';
+            if (cliquePdi) visitas[idxUltimaVisitada].badgeClique = 'PDI ' + cliquePdi.hora;
         }
 
         return {
