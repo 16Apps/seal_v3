@@ -1977,7 +1977,7 @@ module.exports = (app, dbConnection) => {
         };
     }
 
-    app.post('/_bd/tracking', async (req, res) => {
+    app.post('/_bd/tracking_bkp', async (req, res) => {
         try {
             const out = await processarListaTracking(req.body, req, { simular: false });
             return res.status(out.statusCode).json(out.body);
@@ -2004,6 +2004,315 @@ module.exports = (app, dbConnection) => {
             return res.status(500).json({
                 success: false,
                 message: 'Erro ao simular tracking',
+                error: err && err.message
+            });
+        }
+    });
+
+    /**
+     * Rota paralela de testes: tracking guiado pelo TrackingFluxo da categoria.
+     * - Aceita só gateways cujo endereço bate com alguma etapa do fluxo
+     * - Descarta RSSI pior que gateway.intervalo_reg_rssi (80 → limiar -80)
+     * - Ciclo/permanência usa gateway.intervalo_ausencia em segundos
+     * Não altera /_bd/tracking.
+     */
+    app.post('/_bd/tracking', async (req, res) => {
+        const TrackingFluxo = require('../models/trackingfluxo');
+
+        function fluxoAtivoLocal(f) {
+            if (!f) return false;
+            const a = f.ativo;
+            return a === 1 || a === '1' || a === true || a === 'ativo' || a === 'sim';
+        }
+
+        /** Etapa casa com gateway se todos os níveis preenchidos na etapa coincidem. */
+        function gatewayBateEtapa(gateway, etapa) {
+            if (!gateway || !etapa) return false;
+            const niveis = ['id_nivel_loc1', 'id_nivel_loc2', 'id_nivel_loc3', 'id_nivel_loc4'];
+            let definiu = false;
+            for (let i = 0; i < niveis.length; i++) {
+                const esperado = strId(etapa[niveis[i]]);
+                if (!esperado) continue;
+                definiu = true;
+                if (strId(gateway[niveis[i]]) !== esperado) return false;
+            }
+            return definiu;
+        }
+
+        function limiarRssiGateway(intervaloRegRssi) {
+            const n = numParam(intervaloRegRssi);
+            if (n === 0) return null;
+            return n > 0 ? -n : n;
+        }
+
+        async function processarUmaLeituraFluxo(body) {
+            body = body || {};
+            const tokem = strId(body.tokem);
+            let tag = formatarTagLeitura(body.tag);
+
+            if (!tokem || !tag) {
+                return {
+                    success: false,
+                    ignored: true,
+                    message: 'Informe tokem e tag.',
+                    tag: tag || null,
+                    tokem: tokem || null
+                };
+            }
+
+            const dataLeitura = parseDataLeituraBrasil(body.data_leitura);
+            const rssiNum = Number(body.rssi);
+
+            const gateway = await resolverGatewayPorTokem(tokem);
+            if (!gateway) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Gateway não cadastrado/ativo',
+                    tag,
+                    tokem
+                };
+            }
+
+            const limiar = limiarRssiGateway(gateway.intervalo_reg_rssi);
+            if (limiar != null) {
+                if (!Number.isFinite(rssiNum) || rssiNum < limiar) {
+                    return {
+                        success: true,
+                        ignored: true,
+                        message: 'Leitura ignorada por RSSI (intervalo_reg_rssi do gateway)',
+                        rssi: rssiNum,
+                        limiar_rssi: limiar,
+                        intervalo_reg_rssi: gateway.intervalo_reg_rssi,
+                        tag,
+                        tokem,
+                        id_gateway: gateway._id
+                    };
+                }
+            }
+
+            let item = await Item.findOne({ tag, id_conta: gateway.id_conta });
+            if (!item) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Item não cadastrado na conta',
+                    tag,
+                    tokem,
+                    id_gateway: gateway._id
+                };
+            }
+            if (strId(item.id_conta) !== strId(gateway.id_conta)) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Item não pertence à conta do gateway',
+                    tag,
+                    tokem
+                };
+            }
+            if (item.tag_secundaria) {
+                tag = formatarTagLeitura(item.tag_secundaria);
+                const primario = await Item.findOne({ tag, id_conta: gateway.id_conta });
+                if (!primario || strId(primario.id_conta) !== strId(gateway.id_conta)) {
+                    return {
+                        success: true,
+                        ignored: true,
+                        message: 'Item primário não cadastrado na conta',
+                        tag,
+                        tokem
+                    };
+                }
+                item = primario;
+            }
+
+            if (!item.id_categoria) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Item sem categoria — TrackingFluxo não aplicável',
+                    tag,
+                    tokem,
+                    id_item: item._id
+                };
+            }
+
+            const fluxos = await TrackingFluxo.find({
+                id_conta: gateway.id_conta,
+                id_categoria: item.id_categoria
+            }).lean();
+
+            const fluxosAtivos = (fluxos || []).filter(fluxoAtivoLocal);
+            const fluxo = fluxosAtivos[0] || null;
+
+            if (!fluxo || !Array.isArray(fluxo.etapas) || !fluxo.etapas.length) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Sem TrackingFluxo ativo para a categoria do item',
+                    tag,
+                    tokem,
+                    id_item: item._id,
+                    id_categoria: item.id_categoria
+                };
+            }
+
+            const etapaOk = fluxo.etapas.some(function (et) {
+                return gatewayBateEtapa(gateway, et);
+            });
+            if (!etapaOk) {
+                return {
+                    success: true,
+                    ignored: true,
+                    message: 'Gateway fora dos endereços do TrackingFluxo da categoria',
+                    tag,
+                    tokem,
+                    id_gateway: gateway._id,
+                    id_fluxo: fluxo._id,
+                    id_categoria: item.id_categoria
+                };
+            }
+
+            const loc = resolverLocalizacao(body, gateway);
+            const ultimoRegistro = await Registro.findOne({ tag, id_conta: gateway.id_conta })
+                .sort({ createdAt: -1 })
+                .limit(1);
+
+            const ausenciaSeg = numParam(gateway.intervalo_ausencia);
+            const tol = resolverToleranciaVencedor({
+                ultimoRegistro,
+                gatewayVencedorId: gateway._id,
+                locVencedor: loc,
+                dataLeitura,
+                toleranciaSeg: ausenciaSeg
+            });
+
+            const leituraDoc = {
+                data_leitura: dataLeitura,
+                rssi: Number.isFinite(rssiNum) ? rssiNum : null,
+                antena: body.antena != null ? String(body.antena) : '',
+                tokem: tokem,
+                id_gateway: gateway._id,
+                bateria: body.bateria != null ? String(body.bateria) : '',
+                temperatura: body.temperatura != null ? String(body.temperatura) : '',
+                latitude: body.latitude != null ? String(body.latitude) : '',
+                longitude: body.longitude != null ? String(body.longitude) : '',
+                id_nivel_loc1: loc.id_nivel_loc1,
+                id_nivel_loc2: loc.id_nivel_loc2,
+                id_nivel_loc3: loc.id_nivel_loc3,
+                id_nivel_loc4: loc.id_nivel_loc4,
+                id_nivel_loc1_final: loc.id_nivel_loc1_final,
+                id_nivel_loc2_final: loc.id_nivel_loc2_final,
+                id_nivel_loc3_final: loc.id_nivel_loc3_final,
+                id_nivel_loc4_final: loc.id_nivel_loc4_final
+            };
+
+            let aplicado;
+            if (tol.soPermanencia) {
+                aplicado = await atualizarPermanencia({
+                    gateway,
+                    item,
+                    tag,
+                    loc,
+                    leitura: leituraDoc,
+                    dataLeitura,
+                    ultimoRegistro
+                });
+            } else {
+                aplicado = await aplicarLocalizacao({
+                    gateway,
+                    item,
+                    tag,
+                    loc,
+                    leitura: leituraDoc,
+                    dataLeitura,
+                    ultimoRegistro,
+                    forcarNovoCiclo: !!tol.forcarNovoCiclo,
+                    gapSegundos: tol.gap
+                });
+            }
+
+            return {
+                success: true,
+                ignored: false,
+                applied: true,
+                permanence: !!(aplicado && aplicado.status === 'permanencia'),
+                message: aplicado && aplicado.retorno,
+                status: aplicado && aplicado.status,
+                novo: !!(aplicado && aplicado.novo),
+                ciclo: !!(aplicado && aplicado.ciclo) || !!tol.forcarNovoCiclo,
+                gap_segundos: tol.gap,
+                intervalo_ausencia: ausenciaSeg,
+                limiar_rssi: limiar,
+                id_fluxo: fluxo._id,
+                fluxo_descricao: fluxo.descricao || '',
+                id_gateway: gateway._id,
+                id_item: item._id,
+                id_categoria: item.id_categoria,
+                tag,
+                tokem,
+                registro: aplicado && aplicado.registro
+                    ? {
+                        _id: aplicado.registro._id,
+                        status: aplicado.registro.status,
+                        data_registro: aplicado.registro.data_registro,
+                        data_permanecia: aplicado.registro.data_permanecia,
+                        id_gateway: aplicado.registro.id_gateway
+                    }
+                    : null
+            };
+        }
+
+        try {
+            const raw = req.body;
+            const isArray = Array.isArray(raw);
+            const lista = isArray
+                ? raw
+                : (raw && typeof raw === 'object' ? [raw] : []);
+
+            if (!lista.length) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Envie um objeto ou um array de leituras.'
+                });
+            }
+
+            const results = [];
+            for (let i = 0; i < lista.length; i++) {
+                const itemBody = lista[i];
+                if (!itemBody || typeof itemBody !== 'object' || Array.isArray(itemBody)) {
+                    results.push({
+                        success: false,
+                        ignored: true,
+                        message: 'Item inválido no array (esperado objeto).',
+                        index: i
+                    });
+                    continue;
+                }
+                const r = await processarUmaLeituraFluxo(itemBody);
+                r.index = i;
+                results.push(r);
+            }
+
+            if (!isArray) {
+                const r = results[0];
+                const statusCode = (r && r.success === false && r.message === 'Informe tokem e tag.') ? 400 : 200;
+                return res.status(statusCode).json(r);
+            }
+
+            return res.status(200).json({
+                success: true,
+                via: 'tracking_fluxo',
+                total: results.length,
+                applied: results.filter(function (r) { return r.applied; }).length,
+                ignored: results.filter(function (r) { return r.ignored; }).length,
+                results: results
+            });
+        } catch (err) {
+            console.error('[tracking_fluxo] erro:', err);
+            return res.status(500).json({
+                success: false,
+                message: 'Erro ao processar tracking_fluxo',
                 error: err && err.message
             });
         }
