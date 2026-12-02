@@ -437,6 +437,20 @@ async function checkAssociacao(_reg, logTag) {
         tag: { $ne: _reg.tag }
     }).sort({ data_registro: -1 });
 
+    // 1 por tag (mais recente): evita duplicar o mesmo item quando intervalo_ausencia gera vários entradas
+    const unicosPorTag = [];
+    const tagsVistas = new Set();
+    for (let i = 0; i < registrosIntervalo.length; i++) {
+        const r = registrosIntervalo[i];
+        const tKey = String(r.tag || '').trim().toUpperCase();
+        if (!tKey || tagsVistas.has(tKey)) continue;
+        tagsVistas.add(tKey);
+        unicosPorTag.push(r);
+    }
+
+    const qtdEncontrada = unicosPorTag.length;
+    const qtdEsperada = associadosValidos[0].quantidade;
+
     const asssociao_reg = {
         id_conta: _reg.id_conta,
         id_registro: _reg._id,
@@ -447,25 +461,25 @@ async function checkAssociacao(_reg, logTag) {
         tag: _reg.tag,
         rssi: _reg.rssi,
         data_registro: _reg.data_registro,
-        quantidade_esperada: associadosValidos[0].quantidade,
-        quantidade_encontrada: registrosIntervalo.length,
-        status: associadosValidos[0].quantidade == registrosIntervalo.length ? 'associacao_ok' : 'associacao_erro',
+        quantidade_esperada: qtdEsperada,
+        quantidade_encontrada: qtdEncontrada,
+        status: qtdEsperada == qtdEncontrada ? 'associacao_ok' : 'associacao_erro',
         associados: []
     };
 
-    for (let i = 0; i < registrosIntervalo.length; i++) {
+    for (let i = 0; i < unicosPorTag.length; i++) {
         asssociao_reg.associados.push({
-            id_registro: registrosIntervalo[i]._id,
-            id_item: registrosIntervalo[i].id_item,
-            id_categoria: registrosIntervalo[i].id_categoria,
-            tag: registrosIntervalo[i].tag,
-            rssi: registrosIntervalo[i].rssi,
-            data_leitura: registrosIntervalo[i].data_permanecia
+            id_registro: unicosPorTag[i]._id,
+            id_item: unicosPorTag[i].id_item,
+            id_categoria: unicosPorTag[i].id_categoria,
+            tag: unicosPorTag[i].tag,
+            rssi: unicosPorTag[i].rssi,
+            data_leitura: unicosPorTag[i].data_permanecia
         });
     }
 
     await new AssociacaoRegistro(asssociao_reg).save();
-    console.log(tag + ' registro de associação criado (' + registrosIntervalo.length + ' associados)');
+    console.log(tag + ' registro de associação criado (' + qtdEncontrada + ' tags únicas)');
     // Ordens NÃO são mais geradas aqui — ver posicao_esperada_auto em posProcessamentoNovoRegistro
 }
 
