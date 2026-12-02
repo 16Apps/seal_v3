@@ -2453,7 +2453,8 @@ module.exports = (app, dbConnection) => {
 
     function rastFormatHora(d) {
         const dt = rastParseData(d);
-        return dt ? moment(dt).format('HH:mm') : '—';
+        // Labels do board em horário de Brasília (UTC-3), igual ao front homologado
+        return dt ? moment(dt).utcOffset(-3).format('HH:mm') : '—';
     }
 
     function rastFmtMinutos(min) {
@@ -2539,8 +2540,8 @@ module.exports = (app, dbConnection) => {
             if (!melhor || d.getTime() > melhor.data.getTime()) {
                 melhor = {
                     data: d,
-                    label: moment(d).format('DD/MM HH:mm:ss'),
-                    hora: moment(d).format('HH:mm'),
+                    label: moment(d).utcOffset(-3).format('DD/MM HH:mm:ss'),
+                    hora: moment(d).utcOffset(-3).format('HH:mm'),
                     id_mac: v.id_mac || '',
                     sequence: String(v.descricao || '').trim()
                 };
