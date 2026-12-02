@@ -70,8 +70,11 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Informe PDI / deviceId / objectId.' });
     }
 
-    // 1) Item pelo serial do PDI
-    itemEncontrado = await Item.findOne({ 'vinculos_device.id_mac': id_pdi })
+    // 1) Item pelo serial do PDI (sempre escopo da conta)
+    itemEncontrado = await Item.findOne({
+      id_conta,
+      'vinculos_device.id_mac': id_pdi
+    })
       .populate('id_categoria')
       .lean();
 
@@ -90,8 +93,6 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         data: [{ id_mac: id_pdi, sepioo_error: '' }]
       });
     }
-
-    id_conta = itemEncontrado.id_conta || id_conta;
 
     await logsService.registrar({
       tipo: 'integracao',
@@ -227,7 +228,7 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       }
 
       await Item.updateOne(
-        { _id: itemEncontrado._id, 'vinculos_device.id_mac': id_pdi },
+        { _id: itemEncontrado._id, id_conta, 'vinculos_device.id_mac': id_pdi },
         { $set: { 'vinculos_device.$.descricao': sequence } }
       );
       vinculos[idx].descricao = sequence;
@@ -369,7 +370,7 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       const mac = _objectsPDI[index].objectId;
       const agora = new Date();
       await Item.updateOne(
-        { 'vinculos_device.id_mac': mac },
+        { id_conta, 'vinculos_device.id_mac': mac },
         { $set: { 'vinculos_device.$.button_click': agora } }
       );
       _objectsPDI[index].button_click = agora;
