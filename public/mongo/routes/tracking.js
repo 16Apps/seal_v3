@@ -2639,7 +2639,9 @@ module.exports = (app, dbConnection) => {
                 direto: false,
                 badge: '',
                 fimNaEtapa: null,
-                encerradoAusencia: false
+                encerradoAusencia: false,
+                id_registro: null,
+                id_gateway: null
             };
         }
 
@@ -2672,9 +2674,12 @@ module.exports = (app, dbConnection) => {
                 if (rastRegistroNaEtapa(regs[k], etapa)) endIdx = k;
             }
 
+            const regBase = regs[endIdx];
+            cell.id_registro = regBase && regBase._id ? String(regBase._id) : null;
+            cell.id_gateway = regBase && regBase.id_gateway ? String(regBase.id_gateway) : null;
             cell.chegada = regs[startIdx].data_registro;
             cell.chegadaLabel = rastFormatHora(cell.chegada);
-            cell.fimNaEtapa = rastInstanteFimNaEtapa(regs[endIdx]);
+            cell.fimNaEtapa = rastInstanteFimNaEtapa(regBase);
 
             let saida = null;
             for (let s = endIdx + 1; s < regs.length; s++) {
@@ -2686,19 +2691,18 @@ module.exports = (app, dbConnection) => {
             }
 
             if (!saida && (e === etapaAtualIdx || endIdx === regs.length - 1)) {
-                const regFim = regs[endIdx];
-                const ref = rastRefUltimaLeitura(regFim);
-                const idGw = rastStrId(regFim && regFim.id_gateway);
+                const ref = rastRefUltimaLeitura(regBase);
+                const idGw = rastStrId(regBase && regBase.id_gateway);
                 const ausenciaSeg = idGw ? (Number(mapaAusencia[idGw]) || 0) : 0;
                 const gapSeg = (ref && agora)
                     ? Math.floor((agora.getTime() - ref.getTime()) / 1000)
                     : 0;
 
-                // Sem leitura além de intervalo_ausencia → encerra (não exibe "Aqui agora")
+                // Registro-base parou de atualizar (intervalo_ausencia) → concluido
                 if (ausenciaSeg > 0 && ref && gapSeg > ausenciaSeg) {
                     saida = ref;
-                    cell.status = 'ok';
-                    cell.badge = '';
+                    cell.status = 'concluido';
+                    cell.badge = 'Concluído';
                     cell.encerradoAusencia = true;
                     encerradoAusencia = true;
                     cursor = endIdx + 1;
@@ -2710,7 +2714,8 @@ module.exports = (app, dbConnection) => {
                 }
             } else if (saida) {
                 if (e < etapaAtualIdx || (e === etapaAtualIdx && saida !== agora)) {
-                    cell.status = 'ok';
+                    cell.status = 'concluido';
+                    cell.badge = 'Concluído';
                 }
                 cursor = Math.max(cursor, endIdx + 1);
             }
@@ -2720,7 +2725,12 @@ module.exports = (app, dbConnection) => {
 
             if (cell.maxPermanencia > 0 && cell.permanencia != null && cell.permanencia > cell.maxPermanencia) {
                 cell.alertaPermanencia = true;
-                cell.status = cell.status === 'aqui' ? 'alerta' : (cell.status === 'ok' ? 'alerta' : cell.status);
+                if (cell.status === 'aqui') {
+                    cell.status = 'alerta';
+                } else if (cell.status === 'ok' || cell.status === 'concluido') {
+                    cell.status = 'alerta';
+                    if (!cell.badge) cell.badge = 'Concluído';
+                }
                 alertaGeral = true;
             }
 
@@ -2759,15 +2769,19 @@ module.exports = (app, dbConnection) => {
             }
         }
 
+        function etapaConcluida(v) {
+            return v && (v.status === 'ok' || v.status === 'concluido' || v.encerradoAusencia);
+        }
+
         const visitadas = visitas.filter(function (v) {
             return v.status !== 'pendente' && v.status !== 'pulada';
         }).length;
-        const concluiuUltima = visitas.length && visitas[visitas.length - 1].status === 'ok';
+        const concluiuUltima = visitas.length && etapaConcluida(visitas[visitas.length - 1]);
         const pct = etapas.length ? Math.round((visitadas / etapas.length) * 100) : 0;
 
         const encerrado = concluiuUltima ||
             (etapaAtualIdx === etapas.length - 1 && visitas[etapas.length - 1] &&
-                (visitas[etapas.length - 1].status === 'ok' || visitas[etapas.length - 1].encerradoAusencia));
+                etapaConcluida(visitas[etapas.length - 1]));
         let statusGeral = '';
         if (encerrado && (temDesvio || alertaGeral)) statusGeral = 'Encerrado com desvio';
         else if (encerrado) statusGeral = 'Encerrado';
@@ -2908,13 +2922,42 @@ module.exports = (app, dbConnection) => {
         const mapaAusencia = await rastCarregarMapaAusencia(idGws);
 
         const ctx = { item: item, categoria: categoria, mapaAusencia: mapaAusencia };
-        const linhas = rastMontarLinhasTag(regs, fluxo, agora, ctx);
+        let linhas = rastMontarLinhasTag(regs, fluxo, agora, ctx);
+        const idFluxo = rastStrId(fluxo._id);
 
+        // Apenas 1 ciclo aberto por tag+fluxo (o mais recente)
+        let idxUltimoAberto = -1;
+        for (let i = 0; i < linhas.length; i++) {
+            if (linhas[i] && linhas[i].aberto) idxUltimoAberto = i;
+        }
+        if (idxUltimoAberto >= 0) {
+            linhas = linhas.map(function (linha, idx) {
+                if (idx === idxUltimoAberto || !linha.aberto) return linha;
+                const etapasFechadas = (linha.etapas || []).map(function (et) {
+                    if (et.status !== 'aqui' && !(et.status === 'alerta' && et.badge === 'Aqui agora')) {
+                        return et;
+                    }
+                    return Object.assign({}, et, {
+                        status: 'concluido',
+                        badge: 'Concluído',
+                        encerradoAusencia: true
+                    });
+                });
+                return Object.assign({}, linha, {
+                    aberto: false,
+                    encerrado_ausencia: true,
+                    etapas: etapasFechadas,
+                    statusGeral: linha.statusGeral || 'Encerrado'
+                });
+            });
+        }
+
+        const chaves = [];
         for (let i = 0; i < linhas.length; i++) {
             const linha = linhas[i];
             const payload = {
                 id_conta: idConta,
-                id_fluxo: rastStrId(linha.id_fluxo || fluxo._id),
+                id_fluxo: rastStrId(linha.id_fluxo || idFluxo),
                 id_item: rastStrId(linha.id_item || (item && item._id)),
                 id_categoria: rastStrId(linha.id_categoria || idCategoria),
                 tag: linha.tag,
@@ -2938,6 +2981,7 @@ module.exports = (app, dbConnection) => {
                 encerrado_ausencia: !!linha.encerrado_ausencia
             };
 
+            chaves.push(linha.chave);
             await TrackingRastreamento.findOneAndUpdate(
                 { id_conta: idConta, chave: linha.chave },
                 { $set: payload },
@@ -2945,7 +2989,39 @@ module.exports = (app, dbConnection) => {
             );
         }
 
-        return { ok: true, linhas: linhas.length, chaves: linhas.map(function (l) { return l.chave; }) };
+        // Remove órfãos / duplicatas da mesma tag+fluxo fora do conjunto atual
+        await TrackingRastreamento.deleteMany({
+            id_conta: idConta,
+            tag: tag,
+            id_fluxo: idFluxo,
+            chave: { $nin: chaves }
+        });
+
+        // Garante no máximo 1 doc aberto persistido
+        const abertos = await TrackingRastreamento.find({
+            id_conta: idConta,
+            tag: tag,
+            id_fluxo: idFluxo,
+            aberto: true
+        })
+            .sort({ ultimaLeitura: -1 })
+            .lean();
+
+        if (abertos.length > 1) {
+            const manterId = abertos[0]._id;
+            await TrackingRastreamento.updateMany(
+                {
+                    id_conta: idConta,
+                    tag: tag,
+                    id_fluxo: idFluxo,
+                    aberto: true,
+                    _id: { $ne: manterId }
+                },
+                { $set: { aberto: false, encerrado_ausencia: true } }
+            );
+        }
+
+        return { ok: true, linhas: linhas.length, chaves: chaves };
     }
 
     async function sweepRastreamentoAusencia() {

@@ -466,7 +466,7 @@
         <div class="rast-flow-inner" ng-style="estiloGridEtapas(linha)">
           <div class="rast-step" ng-repeat="et in linha.etapas track by $index">
             <div class="rast-node" ng-class="classeEtapaNode(et)">
-              <i class="bi bi-check-lg" ng-if="et.status === 'ok'"></i>
+              <i class="bi bi-check-lg" ng-if="et.status === 'ok' || et.status === 'concluido'"></i>
               <i class="bi bi-x-lg" ng-if="et.status === 'pulada'"></i>
               <i class="bi bi-exclamation-lg" ng-if="et.status === 'alerta'"></i>
               <span ng-if="et.status === 'pendente' || et.status === 'aqui'">{{ et.numero }}</span>
@@ -484,7 +484,7 @@
                 <span ng-if="et.alertaPermanencia" class="rast-warn">
                   <i class="bi bi-exclamation-triangle-fill"></i> Máx. {{ et.maxPermanencia }} min
                 </span>
-                <span ng-if="!et.alertaPermanencia && et.maxPermanencia > 0 && et.status === 'ok'" class="rast-ok-mini">
+                <span ng-if="!et.alertaPermanencia && et.maxPermanencia > 0 && (et.status === 'ok' || et.status === 'concluido')" class="rast-ok-mini">
                   <i class="bi bi-check2"></i>
                 </span>
               </div>
@@ -493,7 +493,7 @@
                 Clique PDI <strong>{{ et.cliquePdi.hora }}</strong>
                 <span ng-if="et.cliquePdi.sequence"> · {{ et.cliquePdi.sequence }}</span>
               </div>
-              <div class="rast-clique-pdi" ng-if="et.exibeCliquePdi && !et.cliquePdi && (linha.sequence || et.status === 'aqui' || et.status === 'ok' || et.status === 'alerta')">
+              <div class="rast-clique-pdi" ng-if="et.exibeCliquePdi && !et.cliquePdi && (linha.sequence || et.status === 'aqui' || et.status === 'ok' || et.status === 'concluido' || et.status === 'alerta')">
                 Clique PDI <strong>—</strong>
               </div>
             </div>

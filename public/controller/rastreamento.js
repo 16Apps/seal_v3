@@ -84,7 +84,7 @@ app.controller('rastreamentoCtrl', function ($scope, $timeout, uteisService) {
     $scope.classeEtapaNode = function (etapa) {
         var st = etapa && etapa.status;
         if (st === 'aqui') return 'is-aqui';
-        if (st === 'ok') return 'is-ok';
+        if (st === 'ok' || st === 'concluido') return 'is-ok';
         if (st === 'alerta') return 'is-alerta';
         if (st === 'pulada') return 'is-pulada';
         return 'is-pendente';
