@@ -188,140 +188,178 @@ async function posProcessamentoChegadaPosicao(reg, gateway, logTagOrOpts) {
     }
 }
 
-async function gerarOrdemPosicaoEsperada(_regBase, logTag) {
+/**
+ * Gera/atualiza 1 ordem por item (independente de associação).
+ * Gateway: posicao_esperada_auto = 1.
+ * Destino: destino do gateway, senão localização da categoria do item.
+ */
+async function gerarOrdemPosicaoEsperada(_regBase, gatewayHint, logTag) {
+    if (typeof gatewayHint === 'string') {
+        logTag = gatewayHint;
+        gatewayHint = null;
+    }
     const tag = logTag || '[gerar-ordem]';
 
-    const gateway = await Gateway.findOne({
-        _id: _regBase.id_gateway,
-        ativo: 1,
-        posicao_esperada_auto: 1
-    }).lean();
+    if (!_regBase || !_regBase._id) return null;
 
-    if (!gateway) {
-        console.log(tag + ' Gateway não parametrizado para gerar Ordem de Posição Esperada');
-        return;
+    let gateway = gatewayHint || null;
+    if (!gateway || Number(gateway.posicao_esperada_auto) !== 1) {
+        gateway = await Gateway.findOne({
+            _id: _regBase.id_gateway,
+            ativo: 1,
+            posicao_esperada_auto: 1
+        }).lean();
     }
 
-    const assocReg = await AssociacaoRegistro.findOne({ id_registro: _regBase._id }).lean();
-    if (!assocReg || !Array.isArray(assocReg.associados) || assocReg.associados.length === 0) {
-        console.log(tag + ' Sem AssociacaoRegistro para o registro base');
-        return;
+    if (!gateway) {
+        console.log(tag + ' Gateway não parametrizado para gerar Ordem (posicao_esperada_auto=1)');
+        return null;
+    }
+
+    const idItem = _regBase.id_item ? String(_regBase.id_item) : '';
+    const tagLeitura = String(_regBase.tag || '').trim();
+    if (!idItem && !tagLeitura) {
+        console.log(tag + ' Registro sem id_item/tag — ordem não gerada');
+        return null;
     }
 
     const origem = {
-        id_nivel_loc1: gateway.id_nivel_loc1 || '',
-        id_nivel_loc2: gateway.id_nivel_loc2 || '',
-        id_nivel_loc3: gateway.id_nivel_loc3 || '',
-        id_nivel_loc4: gateway.id_nivel_loc4 || ''
+        id_nivel_loc1: strNivelLoc(gateway.id_nivel_loc1),
+        id_nivel_loc2: strNivelLoc(gateway.id_nivel_loc2),
+        id_nivel_loc3: strNivelLoc(gateway.id_nivel_loc3),
+        id_nivel_loc4: strNivelLoc(gateway.id_nivel_loc4)
     };
+
+    let destino = {
+        id_nivel_loc1: strNivelLoc(gateway.id_nivel_loc1_destino),
+        id_nivel_loc2: strNivelLoc(gateway.id_nivel_loc2_destino),
+        id_nivel_loc3: strNivelLoc(gateway.id_nivel_loc3_destino),
+        id_nivel_loc4: strNivelLoc(gateway.id_nivel_loc4_destino)
+    };
+    let origemDestino = 'coletor';
+
+    if (!destino.id_nivel_loc1 && !destino.id_nivel_loc2 && !destino.id_nivel_loc3 && !destino.id_nivel_loc4) {
+        const idCategoria = _regBase.id_categoria ? String(_regBase.id_categoria) : '';
+        if (!idCategoria) {
+            console.log(tag + ' Sem destino no gateway e sem categoria do item');
+            return null;
+        }
+        const categoriaBase = await Categoria.findOne({ _id: idCategoria }).lean();
+        if (!categoriaBase) {
+            console.log(tag + ' Categoria não encontrada para destino da ordem');
+            return null;
+        }
+        destino = {
+            id_nivel_loc1: strNivelLoc(categoriaBase.id_nivel_loc1),
+            id_nivel_loc2: strNivelLoc(categoriaBase.id_nivel_loc2),
+            id_nivel_loc3: strNivelLoc(categoriaBase.id_nivel_loc3),
+            id_nivel_loc4: strNivelLoc(categoriaBase.id_nivel_loc4)
+        };
+        origemDestino = 'categoria';
+    }
+
+    if (!destino.id_nivel_loc1 && !destino.id_nivel_loc2 && !destino.id_nivel_loc3 && !destino.id_nivel_loc4) {
+        console.log(tag + ' Destino da ordem vazio — não gerada');
+        return null;
+    }
 
     const now = moment().toDate();
     const nowPlus30 = new Date(now.getTime() + 30 * 60 * 1000);
 
-    if (gateway.id_nivel_loc1_destino) {
-        const destino = {
-            id_nivel_loc1: gateway.id_nivel_loc1_destino || '',
-            id_nivel_loc2: gateway.id_nivel_loc2_destino || '',
-            id_nivel_loc3: gateway.id_nivel_loc3_destino || '',
-            id_nivel_loc4: gateway.id_nivel_loc4_destino || ''
-        };
+    const criterioItem = [];
+    if (idItem) criterioItem.push({ id_item: idItem });
+    if (tagLeitura) criterioItem.push({ tag: tagLeitura });
 
-        const itens = [];
-        for (let i = 0; i < assocReg.associados.length; i++) {
-            itens.push({
-                id_item: assocReg.associados[i].id_item || null,
-                id_categoria: assocReg.associados[i].id_categoria || null,
-                tag: assocReg.associados[i].tag || '',
-                ean: '',
-                rssi: assocReg.associados[i].rssi || '',
-                quantidade: 1,
-                status: 'concluido',
-                status_data: now,
-                id_gatweway: _regBase.id_gateway || '',
-                id_colaborador: _regBase.id_colaborador || '',
-                status_destino: 'pendente',
-                status_destino_data: ''
-            });
-
-            if (i === assocReg.associados.length - 1) {
-                await Posicao.create({
-                    id_conta: _regBase.id_conta,
-                    id_colaborador: _regBase.id_colaborador || '',
-                    ativo: '1',
-                    id_doc: _regBase._id,
-                    descricao: 'Ordem de Posição Esperada (Automática)',
-                    icone: 'portal',
-                    partida_data: now,
-                    tolerancia: 30,
-                    previsao_chegada_data: nowPlus30,
-                    previsao_chegada_tolerancia: 30,
-                    status: 'aberta',
-                    status_data: now,
-                    id_nivel_loc1: origem.id_nivel_loc1,
-                    id_nivel_loc2: origem.id_nivel_loc2,
-                    id_nivel_loc3: origem.id_nivel_loc3,
-                    id_nivel_loc4: origem.id_nivel_loc4,
-                    itens: itens,
-                    id_nivel_loc1_destino: destino.id_nivel_loc1,
-                    id_nivel_loc2_destino: destino.id_nivel_loc2,
-                    id_nivel_loc3_destino: destino.id_nivel_loc3,
-                    id_nivel_loc4_destino: destino.id_nivel_loc4
-                });
-                console.log(tag + ' Ordem (destino coletor) criada');
+    const filtroExistente = {
+        id_conta: _regBase.id_conta,
+        status: { $in: ['aberta', 'parcial', 'pendente', 'partida'] },
+        itens: {
+            $elemMatch: {
+                $and: [
+                    { $or: criterioItem },
+                    {
+                        $or: [
+                            { status_destino: 'pendente' },
+                            { status_destino: '' },
+                            { status_destino: null }
+                        ]
+                    }
+                ]
             }
         }
-        return;
-    }
+    };
+    if (destino.id_nivel_loc1) filtroExistente.id_nivel_loc1_destino = destino.id_nivel_loc1;
+    if (destino.id_nivel_loc2) filtroExistente.id_nivel_loc2_destino = destino.id_nivel_loc2;
+    if (destino.id_nivel_loc3) filtroExistente.id_nivel_loc3_destino = destino.id_nivel_loc3;
+    if (destino.id_nivel_loc4) filtroExistente.id_nivel_loc4_destino = destino.id_nivel_loc4;
 
-    for (let i = 0; i < assocReg.associados.length; i++) {
-        const categoriaBase = await Categoria.findOne({ _id: assocReg.associados[i].id_categoria }).lean();
-        if (!categoriaBase) continue;
-
-        const destino = {
-            id_nivel_loc1: categoriaBase.id_nivel_loc1 || '',
-            id_nivel_loc2: categoriaBase.id_nivel_loc2 || '',
-            id_nivel_loc3: categoriaBase.id_nivel_loc3 || '',
-            id_nivel_loc4: categoriaBase.id_nivel_loc4 || ''
-        };
-
-        await Posicao.create({
-            id_conta: _regBase.id_conta,
-            id_colaborador: _regBase.id_colaborador || '',
-            ativo: '1',
-            id_doc: _regBase._id,
-            descricao: 'Ordem de Posição Esperada (Automática)',
-            icone: 'portal',
-            partida_data: now,
-            tolerancia: 30,
-            previsao_chegada_data: nowPlus30,
-            previsao_chegada_tolerancia: 30,
-            status: 'aberta',
-            status_data: now,
-            id_nivel_loc1: origem.id_nivel_loc1,
-            id_nivel_loc2: origem.id_nivel_loc2,
-            id_nivel_loc3: origem.id_nivel_loc3,
-            id_nivel_loc4: origem.id_nivel_loc4,
-            itens: [{
-                id_item: assocReg.associados[i].id_item || null,
-                id_categoria: assocReg.associados[i].id_categoria || null,
-                tag: assocReg.associados[i].tag || '',
-                ean: '',
-                rssi: assocReg.associados[i].rssi || '',
-                quantidade: 1,
-                status: 'concluido',
-                status_data: now,
-                id_gatweway: _regBase.id_gateway || '',
-                id_colaborador: _regBase.id_colaborador || '',
-                status_destino: 'pendente',
-                status_destino_data: ''
-            }],
-            id_nivel_loc1_destino: destino.id_nivel_loc1,
-            id_nivel_loc2_destino: destino.id_nivel_loc2,
-            id_nivel_loc3_destino: destino.id_nivel_loc3,
-            id_nivel_loc4_destino: destino.id_nivel_loc4
+    const existente = await Posicao.findOne(filtroExistente).sort({ createdAt: -1 });
+    if (existente) {
+        const linha = (existente.itens || []).find(function (i) {
+            if (idItem && String(i.id_item || '') === idItem) return true;
+            if (tagLeitura && String(i.tag || '').trim() === tagLeitura) return true;
+            return false;
         });
-        console.log(tag + ' Ordem (destino categoria) criada tag=' + (assocReg.associados[i].tag || ''));
+        if (linha) {
+            linha.rssi = _regBase.rssi != null ? String(_regBase.rssi) : (linha.rssi || '');
+            linha.id_gatweway = _regBase.id_gateway || linha.id_gatweway || '';
+            linha.status_data = now;
+            if (!linha.id_item && idItem) linha.id_item = idItem;
+            if (!linha.id_categoria && _regBase.id_categoria) linha.id_categoria = _regBase.id_categoria;
+            if (!linha.tag && tagLeitura) linha.tag = tagLeitura;
+        }
+        existente.id_doc = _regBase._id;
+        existente.status_data = now;
+        existente.partida_data = existente.partida_data || now;
+        await existente.save();
+        console.log(tag + ' Ordem atualizada (1 item) tag=' + tagLeitura + ' posicao=' + existente._id);
+        return existente;
     }
+
+    const criada = await Posicao.create({
+        id_conta: _regBase.id_conta,
+        id_colaborador: _regBase.id_colaborador || '',
+        ativo: '1',
+        id_doc: _regBase._id,
+        descricao: 'Ordem de Posição Esperada (Automática)',
+        icone: 'portal',
+        partida_data: now,
+        tolerancia: 30,
+        previsao_chegada_data: nowPlus30,
+        previsao_chegada_tolerancia: 30,
+        status: 'aberta',
+        status_data: now,
+        total_itens: 1,
+        total_concluido: 0,
+        id_nivel_loc1: origem.id_nivel_loc1 || null,
+        id_nivel_loc2: origem.id_nivel_loc2 || null,
+        id_nivel_loc3: origem.id_nivel_loc3 || null,
+        id_nivel_loc4: origem.id_nivel_loc4 || null,
+        itens: [{
+            id_item: idItem || null,
+            id_categoria: _regBase.id_categoria || null,
+            tag: tagLeitura,
+            ean: '',
+            rssi: _regBase.rssi != null ? String(_regBase.rssi) : '',
+            quantidade: 1,
+            status: 'concluido',
+            status_data: now,
+            id_gatweway: _regBase.id_gateway || '',
+            id_colaborador: _regBase.id_colaborador || '',
+            status_destino: 'pendente',
+            status_destino_data: null
+        }],
+        id_nivel_loc1_destino: destino.id_nivel_loc1 || null,
+        id_nivel_loc2_destino: destino.id_nivel_loc2 || null,
+        id_nivel_loc3_destino: destino.id_nivel_loc3 || null,
+        id_nivel_loc4_destino: destino.id_nivel_loc4 || null
+    });
+
+    console.log(
+        tag + ' Ordem criada (destino ' + origemDestino + ', 1 item) tag=' + tagLeitura +
+        ' posicao=' + criada._id
+    );
+    return criada;
 }
 
 /**
@@ -428,14 +466,14 @@ async function checkAssociacao(_reg, logTag) {
 
     await new AssociacaoRegistro(asssociao_reg).save();
     console.log(tag + ' registro de associação criado (' + registrosIntervalo.length + ' associados)');
-
-    if (registrosIntervalo.length > 0) {
-        await gerarOrdemPosicaoEsperada(_reg, tag);
-    }
+    // Ordens NÃO são mais geradas aqui — ver posicao_esperada_auto em posProcessamentoNovoRegistro
 }
 
 /**
  * Pós-processamento após novo ciclo de registro (tracking / registros).
+ * - posicao_esperada_auto = 2 → checa/atualiza ordem no destino
+ * - posicao_esperada_auto = 1 → gera/atualiza 1 ordem por item (sem depender de associação)
+ * - gera_associao = 1 → associação (independente das ordens)
  * @param {object} reg — documento Registro já salvo
  * @param {object} [gateway] — gateway já carregado (opcional)
  * @param {{ logTag?: string, fireAndForgetAssociacao?: boolean }} [opts]
@@ -449,7 +487,17 @@ async function posProcessamentoNovoRegistro(reg, gateway, opts) {
     const gw = gateway || await Gateway.findOne({ _id: reg.id_gateway, ativo: 1 }).lean();
     if (!gw) return;
 
+    // auto=2: checagem no destino (entrada)
     await posProcessamentoChegadaPosicao(reg, gw, logTag);
+
+    // auto=1: gera/atualiza ordem do próprio item (desvinculado de associação)
+    if (Number(gw.posicao_esperada_auto) === 1) {
+        try {
+            await gerarOrdemPosicaoEsperada(reg, gw, logTag);
+        } catch (errOrd) {
+            console.error(logTag + ' erro ao gerar ordem:', errOrd && errOrd.message ? errOrd.message : errOrd);
+        }
+    }
 
     if (Number(gw.gera_associao) === 1) {
         const runAssociacao = function () {
