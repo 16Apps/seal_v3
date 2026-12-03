@@ -1,0 +1,437 @@
+<%- contentFor('body') %>
+
+<style>
+  .pom-page { margin-bottom: 2rem; }
+
+  .pom-breadcrumb {
+    font-size: 0.8rem;
+    color: #94a3b8;
+    margin-bottom: 0.35rem;
+  }
+  .pom-breadcrumb a { color: #94a3b8; text-decoration: none; }
+  .pom-breadcrumb a:hover { color: #e2e8f0; }
+
+  .pom-title {
+    font-size: 1.55rem;
+    font-weight: 700;
+    color: #f8fafc;
+    margin: 0 0 0.35rem;
+  }
+  .pom-subtitle {
+    font-size: 0.9rem;
+    color: #94a3b8;
+    max-width: 760px;
+    margin: 0;
+  }
+
+  .pom-datetime {
+    font-size: 0.85rem;
+    color: #cbd5e1;
+    text-align: right;
+  }
+  .pom-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8rem;
+    color: #4ade80;
+  }
+  .pom-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.6);
+    animation: pom-pulse 1.8s infinite;
+  }
+  @keyframes pom-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.5); }
+    70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+  }
+
+  .pom-panel {
+    border: 0;
+    border-radius: 0.85rem;
+    background: rgba(30, 41, 59, 0.72);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  }
+  .pom-panel .card-body { padding: 1.1rem 1.25rem; }
+
+  .pom-input-pedido {
+    font-size: 0.9rem;
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #e2e8f0;
+    border-radius: 0.5rem;
+    padding: 0.45rem 0.75rem;
+  }
+  .pom-btn-primary {
+    font-size: 0.85rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.5rem;
+    border: 0;
+    background: #2563eb;
+    color: #fff;
+    font-weight: 600;
+  }
+  .pom-btn-ghost {
+    font-size: 0.85rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.5rem;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(15, 23, 42, 0.5);
+    color: #cbd5e1;
+  }
+
+  .pom-empty {
+    font-size: 0.85rem;
+    color: #64748b;
+    text-align: center;
+    padding: 2.5rem 1rem;
+  }
+
+  .rast-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem 1rem;
+  }
+  .rast-toolbar .lbl {
+    font-size: 0.72rem;
+    color: #94a3b8;
+    margin-bottom: 0.25rem;
+  }
+  .rast-meta {
+    font-size: 0.78rem;
+    color: #94a3b8;
+    margin-left: auto;
+  }
+
+  .rast-card {
+    margin-bottom: 1rem;
+    border-radius: 0.85rem;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    padding: 1rem 1.15rem 0.9rem;
+    width: 100%;
+  }
+
+  .rast-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 0.85rem;
+  }
+  .rast-head-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #f8fafc;
+    margin: 0;
+  }
+  .rast-badge {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.15);
+    color: #cbd5e1;
+  }
+  .rast-tag-epc {
+    font-size: 0.72rem;
+    color: #64748b;
+    font-family: ui-monospace, monospace;
+  }
+  .rast-sequence {
+    font-size: 0.72rem;
+    font-weight: 600;
+    font-family: ui-monospace, monospace;
+    color: #5eead4;
+    background: rgba(45, 212, 191, 0.12);
+    border: 1px solid rgba(45, 212, 191, 0.28);
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+  }
+
+  /* Timeline em slider horizontal */
+  .rast-flow-slider {
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 0.55rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+  }
+  .rast-flow-slider::-webkit-scrollbar { height: 6px; }
+  .rast-flow-slider::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+  }
+
+  .rast-flow-track {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    width: max-content;
+    min-width: 100%;
+    column-gap: 0;
+  }
+
+  .rast-step {
+    flex: 0 0 150px;
+    width: 150px;
+    min-width: 150px;
+    text-align: center;
+    position: relative;
+    padding: 0 0.4rem;
+  }
+
+  .rast-node {
+    position: relative;
+    z-index: 1;
+    width: 2.15rem;
+    height: 2.15rem;
+    border-radius: 50%;
+    margin: 0 auto 0.4rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 2px solid rgba(74, 222, 128, 0.55);
+    color: #bbf7d0;
+    background: rgba(34, 197, 94, 0.2);
+  }
+  .rast-node.is-aqui {
+    border-color: #22d3ee;
+    color: #cffafe;
+    background: rgba(6, 182, 212, 0.25);
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15);
+  }
+  .rast-node.is-ok {
+    border-color: #4ade80;
+    color: #bbf7d0;
+    background: rgba(34, 197, 94, 0.2);
+  }
+  .rast-node.is-alerta {
+    border-color: #fbbf24;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.2);
+  }
+
+  .rast-step-name {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #e2e8f0;
+    line-height: 1.25;
+    padding: 0 0.2rem;
+    min-height: 2.1em;
+  }
+
+  .rast-step-meta {
+    margin-top: 0.45rem;
+    font-size: 0.72rem;
+    color: #94a3b8;
+    line-height: 1.45;
+  }
+  .rast-step-meta strong { color: #cbd5e1; font-weight: 600; }
+  .rast-ok-mini { color: #4ade80; font-size: 0.7rem; margin-left: 0.15rem; }
+  .rast-warn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    color: #fbbf24;
+    font-size: 0.68rem;
+  }
+
+  .rast-bridge {
+    position: absolute;
+    z-index: 0;
+    top: 1.075rem;
+    left: calc(50% + 1.075rem);
+    width: calc(100% - 2.15rem);
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .rast-bridge-line {
+    width: 100%;
+    height: 2px;
+    background: rgba(74, 222, 128, 0.4);
+  }
+  .rast-bridge-line.is-alerta { background: rgba(251, 191, 36, 0.55); }
+  .rast-bridge-line.is-ok { background: rgba(74, 222, 128, 0.4); }
+  .rast-transit {
+    font-size: 0.65rem;
+    color: #94a3b8;
+    margin-top: 0.35rem;
+    white-space: nowrap;
+    padding: 0.1rem 0.35rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+  }
+  .rast-transit.is-alerta {
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.4);
+  }
+
+  .rast-foot {
+    margin-top: 0.65rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.1);
+    font-size: 0.72rem;
+    color: #94a3b8;
+  }
+</style>
+
+<div ng-controller="rastreamentoItemCtrl" ng-cloak class="app-container">
+
+  <div class="app-hero-header d-flex align-items-start justify-content-between flex-wrap gap-3">
+    <div>
+      <div class="pom-breadcrumb">
+        <i class="bi bi-house me-1"></i>
+        <a>Processos</a>
+        <span class="mx-1">›</span>
+        <span>Rastreamento por item</span>
+      </div>
+      <h1 class="pom-title">Rastreamento por item</h1>
+      <p class="pom-subtitle">
+        Timeline das etapas visitadas de cada item (sem pendentes/puladas), em ordem de chegada.
+      </p>
+    </div>
+    <div class="text-end">
+      <div class="pom-datetime">{{ _dataHoraTopo }}</div>
+      <div class="pom-live mt-1" ng-show="!_pausado">
+        <span class="pom-live-dot"></span>
+        Atualização a cada {{ _intervaloSeg }}s
+      </div>
+      <div class="pom-live mt-1" ng-show="_pausado" style="color:#fbbf24">
+        <i class="bi bi-pause-circle me-1"></i> Pausado
+      </div>
+    </div>
+  </div>
+
+  <div class="app-body pom-page">
+
+    <div class="card pom-panel mb-3">
+      <div class="card-body">
+        <div class="rast-toolbar">
+          <div style="min-width: 260px;">
+            <div class="lbl">Item</div>
+            <select class="form-select pom-input-pedido"
+                    ng-model="_itemId"
+                    ng-change="onMudarItem()"
+                    ng-options="i._id as labelItem(i) for i in _itens">
+              <option value="">Todos os itens</option>
+            </select>
+          </div>
+          <div style="width: 140px;">
+            <div class="lbl">Período</div>
+            <select class="form-select pom-input-pedido"
+                    ng-model="_janelaHoras"
+                    ng-change="onMudarJanela()"
+                    ng-options="h as ('Últimas ' + h + ' h') for h in _opcoesJanelaHoras">
+            </select>
+          </div>
+          <div style="width: 120px;">
+            <div class="lbl">Intervalo (s)</div>
+            <input type="number" class="form-control pom-input-pedido" min="2" max="120" step="1"
+                   ng-model="_intervaloSeg" ng-change="onMudarIntervalo()">
+          </div>
+          <div>
+            <div class="lbl">&nbsp;</div>
+            <button type="button" class="pom-btn-primary" ng-click="onAtualizar()" ng-disabled="_carregando">
+              <span ng-show="!_carregando"><i class="bi bi-arrow-clockwise me-1"></i>Atualizar</span>
+              <span ng-show="_carregando"><span class="spinner-border spinner-border-sm me-1"></span>…</span>
+            </button>
+          </div>
+          <div>
+            <div class="lbl">&nbsp;</div>
+            <button type="button" class="pom-btn-ghost" ng-click="onTogglePausa()">
+              <span ng-show="!_pausado"><i class="bi bi-pause me-1"></i>Pausar</span>
+              <span ng-show="_pausado"><i class="bi bi-play me-1"></i>Retomar</span>
+            </button>
+          </div>
+          <div>
+            <div class="lbl">&nbsp;</div>
+            <button type="button" class="pom-btn-ghost"
+                    ng-click="onExportarCsv()"
+                    ng-disabled="!_cards.length"
+                    title="Exporta CSV (uma linha por item/etapa visitada)">
+              <i class="bi bi-filetype-csv me-1"></i>Exportar CSV
+            </button>
+          </div>
+          <div class="rast-meta">
+            Janela: últimas {{ _janelaHoras }} horas
+            <span ng-show="_ultimaAtualizacao"> · Sinc. {{ _ultimaAtualizacao }}</span>
+            <span ng-show="_cards.length"> · {{ _cards.length }} item(ns)</span>
+          </div>
+        </div>
+        <div ng-show="_erro" class="text-danger small mt-2">{{ _erro }}</div>
+      </div>
+    </div>
+
+    <div ng-show="!_cards.length && !_carregando" class="card pom-panel">
+      <div class="card-body pom-empty">
+        Nenhuma etapa visitada nas últimas {{ _janelaHoras }} horas
+        <span ng-if="_itemId"> para o item selecionado</span>.
+      </div>
+    </div>
+
+    <div ng-repeat="card in _cards track by card.chave" class="rast-card">
+      <div class="rast-head">
+        <h2 class="rast-head-title">{{ card.titulo }}</h2>
+        <span class="rast-tag-epc">{{ card.tag }}</span>
+        <span class="rast-sequence" ng-if="card.sequence" title="SEQUENCE (Sepioo)">{{ card.sequence }}</span>
+        <span class="rast-badge" ng-if="card.fluxoDescricao">{{ card.fluxoDescricao }}</span>
+        <span class="rast-badge ms-auto" ng-if="card.ciclos > 1">{{ card.ciclos }} ciclos</span>
+      </div>
+
+      <div class="rast-flow-slider">
+        <div class="rast-flow-track">
+          <div class="rast-step" ng-repeat="et in card.etapas track by (et.chaveEtapa + '-' + $index)">
+            <div class="rast-node" ng-class="classeEtapaNode(et)">
+              <i class="bi bi-check-lg" ng-if="et.status === 'ok' || et.status === 'concluido'"></i>
+              <i class="bi bi-exclamation-lg" ng-if="et.status === 'alerta'"></i>
+              <span ng-if="et.status === 'aqui'">{{ et.numero }}</span>
+              <i class="bi bi-check-lg"
+                 ng-if="et.status !== 'ok' && et.status !== 'concluido' && et.status !== 'alerta' && et.status !== 'aqui'"></i>
+            </div>
+            <div class="rast-step-name">{{ et.numero }} · {{ et.nome }}</div>
+            <div class="rast-step-meta">
+              <div>Chegada <strong>{{ et.chegadaLabel }}</strong></div>
+              <div>
+                Permanência <strong>{{ et.permanenciaLabel }}</strong>
+                <span ng-if="!et.alertaPermanencia && et.maxPermanencia > 0" class="rast-ok-mini">
+                  <i class="bi bi-check2"></i>
+                </span>
+                <span ng-if="et.alertaPermanencia" class="rast-warn">
+                  <i class="bi bi-exclamation-triangle-fill"></i> Máx. {{ et.maxPermanencia }} min
+                </span>
+              </div>
+            </div>
+
+            <div class="rast-bridge" ng-if="!$last">
+              <div class="rast-bridge-line" ng-class="classeLinhaTransit(et)"></div>
+              <span class="rast-transit"
+                    ng-class="{'is-alerta': et.alertaTransit}"
+                    ng-if="et.transitLabel && et.transitLabel !== '—'">
+                {{ et.transitLabel }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rast-foot">
+        {{ card.etapas.length }} etapa(s) visitada(s)
+        <span ng-if="card.ultimaLeitura"> · última {{ formatHora(card.ultimaLeitura) }}</span>
+      </div>
+    </div>
+
+  </div>
+</div>

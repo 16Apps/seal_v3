@@ -16,6 +16,10 @@ function escaparRegex(texto) {
 function htmlLoginSeal(conta, colaborador) {
   const cookieConta = JSON.stringify(JSON.stringify(conta));
   const cookieColaborador = JSON.stringify(JSON.stringify(colaborador));
+  const software = conta && conta.plano_monitoramento
+    ? String(conta.plano_monitoramento.software || '')
+    : '';
+  const destino = software === 'tracking' ? '/rastreamento_item' : '/widget';
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -28,7 +32,7 @@ function htmlLoginSeal(conta, colaborador) {
     var sufixo = '; expires=' + expira.toUTCString() + '; path=/';
     document.cookie = '_conta=' + ${cookieConta} + sufixo;
     document.cookie = '_colaborador=' + ${cookieColaborador} + sufixo;
-    window.location.replace('/widget');
+    window.location.replace(${JSON.stringify(destino)});
   })();
 </script>
 </body>

@@ -227,11 +227,13 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         return { ok: false, sequence: '', sepiooData: sepiooData, from: 'sepioo_vazio' };
       }
 
+      const sequenceEm = new Date();
       await Item.updateOne(
         { _id: itemEncontrado._id, id_conta, 'vinculos_device.id_mac': id_pdi },
-        { $set: { 'vinculos_device.$.descricao': sequence } }
+        { $set: { 'vinculos_device.$.descricao': sequence, 'vinculos_device.$.sequence_em': sequenceEm } }
       );
       vinculos[idx].descricao = sequence;
+      vinculos[idx].sequence_em = sequenceEm;
       return { ok: true, sequence: sequence, sepiooData: sepiooData, from: 'sepioo' };
     };
 

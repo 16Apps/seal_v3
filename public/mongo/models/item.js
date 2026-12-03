@@ -31,6 +31,7 @@ const ItemSchema = new mongoose.Schema({
         modelo: { type: String },
         id_mac: { type: String },
         descricao: { type: String },
+        sequence_em: { type: Date },
         button_click: { type: Date },
     }],
 

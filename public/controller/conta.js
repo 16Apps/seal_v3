@@ -263,7 +263,10 @@ app.controller('contaCtrl', function ($scope, $http, params, uteisService, $loca
                                 $scope._await = false
                             });
                             uteisService.onToast('Olá! Bem-vindo, ' + res[0].nome + '.', 'info', 2000, 'top-end');
-                            window.location.assign("/widget");
+                            var software = contaSessao && contaSessao.plano_monitoramento
+                                ? String(contaSessao.plano_monitoramento.software || '')
+                                : '';
+                            window.location.assign(software === 'tracking' ? '/rastreamento_item' : '/widget');
                         }, 2000);
                     };
                 })

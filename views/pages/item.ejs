@@ -439,7 +439,7 @@
                         </th>
 
 
-                        <th class="w-30 sortable" ng-click="sortBy('id_categoria_reg1.descricao')" ng-show="_regConta.plano_monitoramento.software != 'ommi'">
+                        <th class="w-30 sortable" ng-click="sortBy('id_categoria_reg1.descricao')" ng-show="_regConta.plano_monitoramento.software != 'ommi' && _regConta.plano_monitoramento.software != 'tracking'">
                           {{ _regConta.params_nomenclatura_itens.categorias }}
                           <i class="bi" ng-class="{
               'bi-caret-up-fill': sortField=='id_categoria_reg1.descricao' && !sortReverse,
@@ -447,7 +447,7 @@
         }"></i>
                         </th>
 
-                        <th class="w-20 sortable" ng-click="sortBy('tag')" ng-show="_regConta.plano_monitoramento.software == 'ommi'">
+                        <th class="w-20 sortable" ng-click="sortBy('tag')" ng-show="_regConta.plano_monitoramento.software == 'ommi' || _regConta.plano_monitoramento.software == 'tracking'">
                           Tag
                           <i class="bi" ng-class="{
               'bi-caret-up-fill': sortField=='tag' && !sortReverse,
@@ -511,11 +511,11 @@
                         {{ item.inf_compl4 ? ' | ' + item.inf_compl4 : '' }}
                       </td>
 
-                      <td ng-show="_regConta.plano_monitoramento.software != 'ommi'">
+                      <td ng-show="_regConta.plano_monitoramento.software != 'ommi' && _regConta.plano_monitoramento.software != 'tracking'">
                         {{ item.id_categoria_reg1.descricao }}
                       </td>
 
-                      <td ng-show="_regConta.plano_monitoramento.software == 'ommi'">{{ item.tag}}</td> 
+                      <td ng-show="_regConta.plano_monitoramento.software == 'ommi' || _regConta.plano_monitoramento.software == 'tracking'">{{ item.tag}}</td> 
 
                       <!-- <td>
                         {{ item.id_externo ? item.id_externo : item.inf_compl1 }}

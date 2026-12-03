@@ -293,6 +293,10 @@ app.get('/trackingfluxo', (req, res) => {
 app.get('/rastreamento', (req, res) => {
   res.render('pages/rastreamento', { layout: 'layout' });
 });
+app.get('/rastreamento_item', (req, res) => {
+  res.render('pages/rastreamento_item', { layout: 'layout' });
+});
+
 app.get('/equipamento', (req, res) => {
   res.render('pages/equipamento', { layout: 'layout' });
 });

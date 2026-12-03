@@ -268,13 +268,35 @@
               </a>
             </li> -->
 
-            <li ng-show="_regConta.plano_monitoramento.agente_ia > 0"
+            <li ng-show="_regConta.plano_monitoramento.agente_ia > 0 && _regConta.plano_monitoramento.software != 'tracking'"
               ng-class="{'active current-page': isActive('ia')}">
               <a href="/ia">
                 <i class="bi bi-robot"></i>
                 <span class="menu-text">IA Assistente</span>
               </a>
             </li>
+
+
+
+            <!-- Menu principal enxuto para software tracking -->
+
+            <li ng-show="_regConta.plano_monitoramento.software == 'tracking'"
+            ng-class="{'active current-page': isActive('rastreamento_item')}">
+            <a href="/rastreamento_item">
+              <i class="bi bi-geo-alt"></i>
+              <span class="menu-text">Painel de Item</span>
+            </a>
+          </li>
+          
+            <li ng-show="_regConta.plano_monitoramento.software == 'tracking'"
+              ng-class="{'active current-page': isActive('rastreamento') && !isActive('rastreamento_item')}">
+              <a href="/rastreamento">
+                <i class="bi bi-diagram-3"></i>
+                <span class="menu-text">Painel de Fluxo</span>
+              </a>
+            </li>
+
+ 
 
             <li ng-class="{'active current-page': isActive('widget')}">
               <a href="/widget">
@@ -297,7 +319,7 @@
 
 
             <li
-              ng-show="_regConta.plano_monitoramento.posicao_esperada > 0 || _regConta.plano_monitoramento.painel_alertas > 0 || _regConta.plano_monitoramento.interacao > 0 || _regColaborador.perfil == 'admin' || (_regColaborador.acesso_modulos && (_regColaborador.acesso_modulos.indexOf('trackingfluxo') >= 0 || _regColaborador.acesso_modulos.indexOf('tracking') >= 0))"
+              ng-show="_regConta.plano_monitoramento.software != 'tracking' && (_regConta.plano_monitoramento.posicao_esperada > 0 || _regConta.plano_monitoramento.painel_alertas > 0 || _regConta.plano_monitoramento.interacao > 0 || _regColaborador.perfil == 'admin' || (_regColaborador.acesso_modulos && (_regColaborador.acesso_modulos.indexOf('trackingfluxo') >= 0 || _regColaborador.acesso_modulos.indexOf('tracking') >= 0)))"
               class="treeview"
               ng-class="{'active current-page': isActive('alerta') || isActive('processo?inventario') ||  isActive('processo?conferencia') || isActive('interacao') || isActive('associacao') || isActive('trackingfluxo') || isActive('rastreamento') }">
               <a href="#!">
@@ -321,7 +343,7 @@
 
             <li
             class="treeview"
-            ng-show="_regConta.plano_monitoramento.portal > 0"
+            ng-show="_regConta.plano_monitoramento.portal > 0 && _regConta.plano_monitoramento.software != 'tracking'"
             ng-class="{'active current-page': isActive('portal') || isActive('portal_movimentacao') || isActive('portal_inventario') }">
             <a href="#!">
               <i class="bi bi-door-open"></i>
@@ -380,7 +402,7 @@
             </li>
 
             <li
-              ng-class="{'active current-page': isActive('localizacao') || isActive('gateway') || isActive('trackingregra') || isActive('trackingaferidor') || isActive('equipamento')}"
+              ng-class="{'active current-page': isActive('localizacao') || isActive('gateway') || isActive('trackingregra') || isActive('trackingaferidor') || isActive('equipamento') || isActive('trackingfluxo')}"
               class="treeview">
               <a href="#!">
                 <i class="bi bi-code-square"></i>
@@ -398,6 +420,9 @@
                 </li>
                 <li ng-show="_regColaborador.perfil == 'admin' || (_regColaborador.acesso_modulos && (_regColaborador.acesso_modulos.indexOf('trackingregra') >= 0 || _regColaborador.acesso_modulos.indexOf('gateway') >= 0))">
                   <a href="/trackingaferidor">Aferidor de Gateways</a>
+                </li>
+                <li ng-show="_regConta.plano_monitoramento.software == 'tracking' && (_regColaborador.perfil == 'admin' || (_regColaborador.acesso_modulos && (_regColaborador.acesso_modulos.indexOf('trackingfluxo') >= 0 || _regColaborador.acesso_modulos.indexOf('tracking') >= 0)))">
+                  <a href="/trackingfluxo">Fluxos de Tracking</a>
                 </li>
                 <!-- <li>
                   <a href="/ia">Assisten IA (Beta)</a>
@@ -584,6 +609,7 @@
   <script src="/controller/trackingaferidor.js"></script>
   <script src="/controller/trackingfluxo.js"></script>
   <script src="/controller/rastreamento.js"></script>
+  <script src="/controller/rastreamento_item.js"></script>
   <script src="/controller/equipamento.js"></script>
 
   <script src="/components/localizacao/localizacao.js"></script>

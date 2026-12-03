@@ -1,6 +1,7 @@
 const axios = require('axios');
 
 const Item = require('../models/item');
+const Conta = require('../models/conta');
 const TrackingFluxo = require('../models/trackingfluxo');
 
 const SEPIOO_SUBSCRIPTION_KEY = 'af737391526e49e8adb171ba54f57b06';
@@ -47,6 +48,36 @@ function vinculoSemSequence(v) {
     return !!(v && v.id_mac && !String(v.descricao || '').trim());
 }
 
+function parseData(v) {
+    if (!v && v !== 0) return null;
+    const d = v instanceof Date ? v : new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+}
+
+/** True se não há sequence_em ou se já passou intervalPdi minutos. */
+function sequenceExpirada(sequenceEm, intervalPdiMin) {
+    const mins = Math.max(0, Number(intervalPdiMin) || 0);
+    if (mins <= 0) return false;
+    const em = parseData(sequenceEm);
+    if (!em) return true;
+    const idadeMin = (Date.now() - em.getTime()) / 60000;
+    return idadeMin >= mins;
+}
+
+async function resolverIntervalPdi(idConta, opts) {
+    if (opts && opts.interval_pdi != null && opts.interval_pdi !== '') {
+        const n = Number(opts.interval_pdi);
+        if (!isNaN(n) && n >= 0) return n;
+    }
+    try {
+        const conta = await Conta.findById(strId(idConta)).select('interval_pdi').lean();
+        const n = Number(conta && conta.interval_pdi);
+        return !isNaN(n) && n >= 0 ? n : 30;
+    } catch (e) {
+        return 30;
+    }
+}
+
 async function resolverFluxoEPrimeiraEtapa(idConta, idCategoria) {
     const fluxos = await TrackingFluxo.find({ id_conta: strId(idConta) }).lean();
     const ativos = (fluxos || []).filter(fluxoAtivo);
@@ -85,6 +116,8 @@ async function buscarSequenceSepioo(idMac) {
 
 /**
  * Se o item está na 1ª etapa do fluxo, consulta Sepioo e grava SEQUENCE em vinculos_device.descricao.
+ * Se já houver SEQUENCE e sequence_em ainda estiver dentro de conta.interval_pdi, mantém.
+ * Se passou interval_pdi (ou não há sequence_em), limpa e busca de novo.
  * Retorna pendente=true quando ainda não há SEQUENCE (para poll).
  */
 async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
@@ -115,7 +148,10 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
         return { ok: false, skipped: true, motivo: 'sem_pdi' };
     }
 
+    const intervalPdi = await resolverIntervalPdi(item.id_conta, opts);
+
     let atualizados = 0;
+    let limpos = 0;
     let pendente = false;
     const detalhes = [];
 
@@ -123,10 +159,32 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
         const v = vinculos[i];
         if (!v || !v.id_mac) continue;
 
-        const atual = String(v.descricao || '').trim();
+        let atual = String(v.descricao || '').trim();
+
         if (atual && !opts.force) {
-            detalhes.push({ id_mac: v.id_mac, status: 'ja_tem', sequence: atual });
-            continue;
+            if (!sequenceExpirada(v.sequence_em, intervalPdi)) {
+                detalhes.push({
+                    id_mac: v.id_mac,
+                    status: 'ja_tem',
+                    sequence: atual,
+                    sequence_em: v.sequence_em || null
+                });
+                continue;
+            }
+
+            await Item.updateOne(
+                { _id: item._id, 'vinculos_device.id_mac': v.id_mac },
+                { $set: { 'vinculos_device.$.descricao': '', 'vinculos_device.$.sequence_em': null } }
+            );
+            v.descricao = '';
+            v.sequence_em = null;
+            atual = '';
+            limpos++;
+            detalhes.push({
+                id_mac: v.id_mac,
+                status: 'expirado_limpo',
+                interval_pdi: intervalPdi
+            });
         }
 
         try {
@@ -137,13 +195,25 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
                 continue;
             }
 
+            const agora = new Date();
             await Item.updateOne(
                 { _id: item._id, 'vinculos_device.id_mac': v.id_mac },
-                { $set: { 'vinculos_device.$.descricao': seq } }
+                {
+                    $set: {
+                        'vinculos_device.$.descricao': seq,
+                        'vinculos_device.$.sequence_em': agora
+                    }
+                }
             );
             v.descricao = seq;
+            v.sequence_em = agora;
             atualizados++;
-            detalhes.push({ id_mac: v.id_mac, status: 'atualizado', sequence: seq });
+            detalhes.push({
+                id_mac: v.id_mac,
+                status: 'atualizado',
+                sequence: seq,
+                sequence_em: agora
+            });
         } catch (err) {
             pendente = true;
             detalhes.push({
@@ -155,10 +225,12 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
         }
     }
 
-    if (atualizados > 0) {
-        console.log(logTag, 'SEQUENCE atualizado', {
+    if (atualizados > 0 || limpos > 0) {
+        console.log(logTag, 'SEQUENCE sync', {
             id_item: item._id,
             atualizados,
+            limpos,
+            interval_pdi: intervalPdi,
             fluxo: resolved.fluxo && resolved.fluxo.descricao
         });
     }
@@ -167,6 +239,8 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
         ok: true,
         skipped: false,
         atualizados: atualizados,
+        limpos: limpos,
+        interval_pdi: intervalPdi,
         pendente: pendente,
         id_fluxo: resolved.fluxo && resolved.fluxo._id,
         detalhes: detalhes
@@ -229,5 +303,6 @@ module.exports = {
     sincronizarSequenceItemNaPrimeiraEtapa,
     pollPendentesSequencePrimeiraEtapa,
     locNaEtapa,
-    resolverFluxoEPrimeiraEtapa
+    resolverFluxoEPrimeiraEtapa,
+    sequenceExpirada
 };
