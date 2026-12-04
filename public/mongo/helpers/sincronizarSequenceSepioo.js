@@ -114,11 +114,37 @@ async function buscarSequenceSepioo(idMac) {
     ).trim();
 }
 
+async function limparVinculoSequence(itemId, idMac, item) {
+    await Item.updateOne(
+        { _id: itemId, 'vinculos_device.id_mac': idMac },
+        {
+            $set: {
+                'vinculos_device.$.descricao': '',
+                'vinculos_device.$.sequence_em': null,
+                'vinculos_device.$.button_click': null
+            }
+        }
+    );
+    if (item && Array.isArray(item.vinculos_device)) {
+        const v = item.vinculos_device.find(function (x) {
+            return x && String(x.id_mac) === String(idMac);
+        });
+        if (v) {
+            v.descricao = '';
+            v.sequence_em = null;
+            v.button_click = null;
+        }
+    }
+}
+
 /**
- * Se o item está na 1ª etapa do fluxo, consulta Sepioo e grava SEQUENCE em vinculos_device.descricao.
- * Se já houver SEQUENCE e sequence_em ainda estiver dentro de conta.interval_pdi, mantém.
- * Se passou interval_pdi (ou não há sequence_em), limpa e busca de novo.
- * Retorna pendente=true quando ainda não há SEQUENCE (para poll).
+ * Se o item está na 1ª etapa do fluxo:
+ * - se passou conta.interval_pdi → limpa descricao / sequence_em / button_click
+ * - sempre consulta GET Sepioo e alinha o Mongo:
+ *   - SEQUENCE vazio → limpa base
+ *   - SEQUENCE diferente → atualiza descricao + sequence_em
+ *   - igual → mantém
+ * Retorna pendente=true quando Sepioo ainda não tem SEQUENCE (para poll).
  */
 async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
     opts = opts || {};
@@ -160,24 +186,11 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
         if (!v || !v.id_mac) continue;
 
         let atual = String(v.descricao || '').trim();
+        const expirado = opts.force || sequenceExpirada(v.sequence_em, intervalPdi);
 
-        if (atual && !opts.force) {
-            if (!sequenceExpirada(v.sequence_em, intervalPdi)) {
-                detalhes.push({
-                    id_mac: v.id_mac,
-                    status: 'ja_tem',
-                    sequence: atual,
-                    sequence_em: v.sequence_em || null
-                });
-                continue;
-            }
-
-            await Item.updateOne(
-                { _id: item._id, 'vinculos_device.id_mac': v.id_mac },
-                { $set: { 'vinculos_device.$.descricao': '', 'vinculos_device.$.sequence_em': null } }
-            );
-            v.descricao = '';
-            v.sequence_em = null;
+        // Reentrada após interval_pdi: limpa vínculo antes do GET
+        if (expirado && (atual || v.sequence_em || v.button_click)) {
+            await limparVinculoSequence(item._id, v.id_mac, item);
             atual = '';
             limpos++;
             detalhes.push({
@@ -189,12 +202,36 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
 
         try {
             const seq = await buscarSequenceSepioo(v.id_mac);
+
+            // Seppio em branco → limpa base (evita SEQUENCE fantasma)
             if (!seq) {
+                if (atual || v.sequence_em || v.button_click) {
+                    await limparVinculoSequence(item._id, v.id_mac, item);
+                    atual = '';
+                    limpos++;
+                    detalhes.push({
+                        id_mac: v.id_mac,
+                        status: 'limpo_sepioo_vazio'
+                    });
+                } else {
+                    detalhes.push({ id_mac: v.id_mac, status: 'aguardando_sequence' });
+                }
                 pendente = true;
-                detalhes.push({ id_mac: v.id_mac, status: 'aguardando_sequence' });
                 continue;
             }
 
+            // Igual ao Mongo → mantém
+            if (seq === atual && !expirado) {
+                detalhes.push({
+                    id_mac: v.id_mac,
+                    status: 'igual',
+                    sequence: atual,
+                    sequence_em: v.sequence_em || null
+                });
+                continue;
+            }
+
+            // Diferente (ou acabou de limpar por TTL) → atualiza com GET
             const agora = new Date();
             await Item.updateOne(
                 { _id: item._id, 'vinculos_device.id_mac': v.id_mac },
@@ -210,8 +247,9 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
             atualizados++;
             detalhes.push({
                 id_mac: v.id_mac,
-                status: 'atualizado',
+                status: atual && seq !== atual ? 'atualizado_diferente' : 'atualizado',
                 sequence: seq,
+                sequence_anterior: atual || null,
                 sequence_em: agora
             });
         } catch (err) {
@@ -248,7 +286,7 @@ async function sincronizarSequenceItemNaPrimeiraEtapa(item, loc, opts) {
 }
 
 /**
- * Itens ainda na 1ª etapa do fluxo, com PDI sem SEQUENCE na descricao.
+ * Itens na 1ª etapa: sem SEQUENCE, SEQUENCE expirada (interval_pdi) ou para revalidar via GET.
  */
 async function pollPendentesSequencePrimeiraEtapa(opts) {
     opts = opts || {};
@@ -259,18 +297,24 @@ async function pollPendentesSequencePrimeiraEtapa(opts) {
     if (!ativos.length) return { ok: true, processados: 0 };
 
     const filtrosLoc = [];
-    ativos.forEach(function (fluxo) {
+    const intervalPorConta = {};
+    for (let f = 0; f < ativos.length; f++) {
+        const fluxo = ativos[f];
         const etapas = ordenarEtapas(fluxo);
-        if (!etapas.length) return;
+        if (!etapas.length) continue;
         const e0 = etapas[0];
-        const filtro = { id_conta: strId(fluxo.id_conta) };
+        const idConta = strId(fluxo.id_conta);
+        const filtro = { id_conta: idConta };
         ['id_nivel_loc1', 'id_nivel_loc2', 'id_nivel_loc3', 'id_nivel_loc4'].forEach(function (n) {
             const v = strId(e0[n]);
             if (v) filtro[n] = v;
         });
         if (strId(fluxo.id_categoria)) filtro.id_categoria = strId(fluxo.id_categoria);
         filtrosLoc.push(filtro);
-    });
+        if (intervalPorConta[idConta] == null) {
+            intervalPorConta[idConta] = await resolverIntervalPdi(idConta, opts);
+        }
+    }
 
     if (!filtrosLoc.length) return { ok: true, processados: 0 };
 
@@ -282,13 +326,21 @@ async function pollPendentesSequencePrimeiraEtapa(opts) {
     let processados = 0;
     for (let i = 0; i < itens.length; i++) {
         const item = itens[i];
-        const precisa = (item.vinculos_device || []).some(vinculoSemSequence);
+        const intervalPdi = intervalPorConta[strId(item.id_conta)] != null
+            ? intervalPorConta[strId(item.id_conta)]
+            : 30;
+        const precisa = (item.vinculos_device || []).some(function (v) {
+            if (!v || !v.id_mac) return false;
+            if (vinculoSemSequence(v)) return true;
+            return sequenceExpirada(v.sequence_em, intervalPdi);
+        });
         if (!precisa) continue;
 
         try {
             const r = await sincronizarSequenceItemNaPrimeiraEtapa(item, null, {
                 logTag: logTag,
-                force: false
+                force: false,
+                interval_pdi: intervalPdi
             });
             if (r && !r.skipped) processados++;
         } catch (err) {
