@@ -2572,6 +2572,250 @@ module.exports = (app, dbConnection) => {
         }
     });
 
+    /**
+     * API cliente: mesmo filtro da /rastreamento, mas agrupa por item
+     * (formato da tela rastreamento_item — timeline só com etapas visitadas).
+     * Rotas novas; não altera /_bd/tracking/rastreamento.
+     */
+    function etapaVisitadaApiItem(et) {
+        if (!et) return false;
+        const st = String(et.status || '').toLowerCase();
+        return st !== 'pendente' && st !== 'pulada';
+    }
+
+    function parseDataApiItem(v) {
+        if (!v && v !== 0) return null;
+        const d = v instanceof Date ? v : new Date(v);
+        return isNaN(d.getTime()) ? null : d;
+    }
+
+    function etapaTimelineApiItem(et, ciclo) {
+        if (!et || !etapaVisitadaApiItem(et)) return null;
+        const chegada = parseDataApiItem(et.chegada);
+        return {
+            numero: et.numero != null ? et.numero : null,
+            nome: et.nome || (et.numero != null ? ('Etapa ' + et.numero) : ''),
+            status: et.status || '',
+            chegada: et.chegadaLabel || (chegada ? moment(chegada).utcOffset(-3).format('HH:mm') : '—'),
+            chegada_em: chegada,
+            permanencia: et.permanenciaLabel || '—',
+            permanencia_minutos: et.permanencia != null ? et.permanencia : null,
+            max_permanencia_minutos: et.maxPermanencia != null ? Number(et.maxPermanencia) || 0 : 0,
+            alerta_permanencia: !!et.alertaPermanencia,
+            deslocamento_proxima: et.transitLabel || '',
+            deslocamento_proxima_minutos: et.transitSeguinte != null ? et.transitSeguinte : null,
+            alerta_deslocamento: !!et.alertaTransit,
+            ciclo: ciclo != null ? ciclo : 1
+        };
+    }
+
+    function montarCardsRastreamentoItemApi(docs) {
+        const porItem = {};
+        (docs || []).forEach(function (doc) {
+            if (!doc) return;
+            const idItem = strId(doc.id_item) || String(doc.tag || '').trim().toUpperCase();
+            if (!idItem) return;
+            if (!porItem[idItem]) {
+                porItem[idItem] = {
+                    id_item: strId(doc.id_item) || null,
+                    tag: doc.tag || '',
+                    titulo: doc.titulo || doc.tag || '—',
+                    sequence: doc.sequence || '',
+                    fluxo: doc.fluxoDescricao || '',
+                    docs: [],
+                    ultimaLeitura: parseDataApiItem(doc.ultimaLeitura)
+                };
+            }
+            porItem[idItem].docs.push(doc);
+            const ul = parseDataApiItem(doc.ultimaLeitura);
+            if (ul && (!porItem[idItem].ultimaLeitura || ul > porItem[idItem].ultimaLeitura)) {
+                porItem[idItem].ultimaLeitura = ul;
+            }
+            if (doc.sequence && !porItem[idItem].sequence) porItem[idItem].sequence = doc.sequence;
+            if (doc.titulo) porItem[idItem].titulo = doc.titulo;
+            if (doc.fluxoDescricao) porItem[idItem].fluxo = doc.fluxoDescricao;
+            if (doc.tag) porItem[idItem].tag = doc.tag;
+        });
+
+        const cards = Object.keys(porItem).map(function (key) {
+            const g = porItem[key];
+            const etapas = [];
+            (g.docs || []).forEach(function (doc) {
+                const ciclo = doc.ciclo != null ? doc.ciclo : 1;
+                (Array.isArray(doc.etapas) ? doc.etapas : []).forEach(function (et) {
+                    const n = etapaTimelineApiItem(et, ciclo);
+                    if (n) etapas.push(n);
+                });
+            });
+
+            etapas.sort(function (a, b) {
+                const ta = a.chegada_em ? a.chegada_em.getTime() : 0;
+                const tb = b.chegada_em ? b.chegada_em.getTime() : 0;
+                if (ta !== tb) return ta - tb;
+                return (Number(a.numero) || 0) - (Number(b.numero) || 0);
+            });
+
+            for (let i = 0; i < etapas.length - 1; i++) {
+                const atual = etapas[i];
+                const prox = etapas[i + 1];
+                if (atual.chegada_em && prox.chegada_em) {
+                    const mins = Math.max(
+                        0,
+                        Math.round((prox.chegada_em.getTime() - atual.chegada_em.getTime()) / 60000)
+                    );
+                    if (atual.permanencia_minutos != null) {
+                        const desloc = Math.max(0, mins - Number(atual.permanencia_minutos || 0));
+                        atual.deslocamento_proxima_minutos = desloc;
+                        atual.deslocamento_proxima = desloc + ' min';
+                    } else if (!atual.deslocamento_proxima || atual.deslocamento_proxima === '—') {
+                        atual.deslocamento_proxima_minutos = mins;
+                        atual.deslocamento_proxima = mins + ' min';
+                    }
+                }
+            }
+
+            return {
+                id_item: g.id_item,
+                tag: g.tag,
+                titulo: g.titulo,
+                sequence: g.sequence || '',
+                fluxo: g.fluxo || '',
+                ciclos: (g.docs || []).length,
+                ultima_leitura: g.ultimaLeitura
+                    ? moment(g.ultimaLeitura).utcOffset(-3).format('HH:mm')
+                    : '',
+                ultima_leitura_em: g.ultimaLeitura || null,
+                total_etapas_visitadas: etapas.length,
+                etapas: etapas
+            };
+        }).filter(function (c) {
+            return c.etapas && c.etapas.length;
+        });
+
+        cards.sort(function (a, b) {
+            const ta = a.ultima_leitura_em ? new Date(a.ultima_leitura_em).getTime() : 0;
+            const tb = b.ultima_leitura_em ? new Date(b.ultima_leitura_em).getTime() : 0;
+            return tb - ta;
+        });
+
+        return cards;
+    }
+
+    async function consultarRastreamentoItemApiCliente(params) {
+        params = params || {};
+        const TrackingRastreamento = require('../models/trackingrastreamento');
+        const Conta = require('../models/conta');
+
+        const tokemIdSeal = String(params.tokem_id_seal || params.id_conta || '').trim();
+        if (!tokemIdSeal) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'Informe tokem_id_seal (id da conta Seal).'
+                }
+            };
+        }
+
+        const conta = await Conta.findById(tokemIdSeal).select('_id').lean();
+        if (!conta) {
+            return {
+                statusCode: 404,
+                body: {
+                    success: false,
+                    message: 'Conta não encontrada para o tokem_id_seal informado.'
+                }
+            };
+        }
+
+        const dataInicio = parseFiltroDataRastreamentoApi(params.data_inicio || params.desde);
+        const dataFim = parseFiltroDataRastreamentoApi(params.data_fim || params.ate);
+        if (!dataInicio || !dataFim) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'Informe data_inicio e data_fim (ISO ou YYYY-MM-DD HH:mm:ss).'
+                }
+            };
+        }
+        if (dataInicio.getTime() > dataFim.getTime()) {
+            return {
+                statusCode: 400,
+                body: {
+                    success: false,
+                    message: 'data_inicio não pode ser maior que data_fim.'
+                }
+            };
+        }
+
+        let limite = parseInt(params.limite || params.limit, 10);
+        if (!Number.isFinite(limite) || limite <= 0) limite = 500;
+        if (limite > 2000) limite = 2000;
+
+        const filtro = {
+            id_conta: tokemIdSeal,
+            ultimaLeitura: { $gte: dataInicio, $lte: dataFim }
+        };
+        const tagFiltro = String(params.tag || '').trim();
+        if (tagFiltro) filtro.tag = tagFiltro;
+        const idItemFiltro = String(params.id_item || '').trim();
+        if (idItemFiltro) filtro.id_item = idItemFiltro;
+
+        const docs = await TrackingRastreamento.find(filtro)
+            .sort({ ultimaLeitura: -1 })
+            .limit(limite)
+            .lean();
+
+        const itens = montarCardsRastreamentoItemApi(docs);
+
+        return {
+            statusCode: 200,
+            body: {
+                success: true,
+                tokem_id_seal: tokemIdSeal,
+                filtro: {
+                    data_inicio: dataInicio,
+                    data_fim: dataFim,
+                    tag: tagFiltro || null,
+                    id_item: idItemFiltro || null
+                },
+                total: itens.length,
+                itens: itens
+            }
+        };
+    }
+
+    app.get('/_bd/tracking/rastreamento_item', async (req, res) => {
+        try {
+            const out = await consultarRastreamentoItemApiCliente(req.query || {});
+            return res.status(out.statusCode).json(out.body);
+        } catch (err) {
+            console.error('[tracking/rastreamento_item GET] erro:', err);
+            return res.status(500).json({
+                success: false,
+                message: 'Erro ao consultar rastreamento por item',
+                error: err && err.message
+            });
+        }
+    });
+
+    app.post('/_bd/tracking/rastreamento_item', async (req, res) => {
+        try {
+            const out = await consultarRastreamentoItemApiCliente(
+                Object.assign({}, req.query || {}, req.body || {})
+            );
+            return res.status(out.statusCode).json(out.body);
+        } catch (err) {
+            console.error('[tracking/rastreamento_item POST] erro:', err);
+            return res.status(500).json({
+                success: false,
+                message: 'Erro ao consultar rastreamento por item',
+                error: err && err.message
+            });
+        }
+    });
+
     setInterval(sweepJanelasMemoria, SWEEP_JANELA_MS);
 
     setInterval(function () {
