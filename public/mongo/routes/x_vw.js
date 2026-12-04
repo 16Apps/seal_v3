@@ -150,18 +150,75 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       return responseLed.data;
     };
 
-    const alteraDisplay = async (pdiObj, textStatus) => {
-      const cf = pdiObj.customFields || {};
-      const objectId = oidPdi(pdiObj);
+    const getSepiooObject = async (mac) => {
+      const responseObjectDisplay = await axios.get(
+        url_sepioo_seal + '/sepioo/object/' + mac,
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'Ocp-Apim-Subscription-Key': subscriptionKey
+          }
+        }
+      );
+      return responseObjectDisplay.data || {};
+    };
+
+    /** Grava SEQUENCE do GET em vinculos_device.descricao (+ sequence_em). */
+    const atualizarDescricaoComSequenceGet = async (mac, sequence, idItem) => {
+      const seq = String(sequence || '').trim();
+      if (!mac || !seq) return null;
+      const sequenceEm = new Date();
+      const filtro = { id_conta, 'vinculos_device.id_mac': mac };
+      if (idItem) filtro._id = idItem;
+      await Item.updateOne(filtro, {
+        $set: {
+          'vinculos_device.$.descricao': seq,
+          'vinculos_device.$.sequence_em': sequenceEm
+        }
+      });
+      if (itemEncontrado && Array.isArray(itemEncontrado.vinculos_device)) {
+        const v = itemEncontrado.vinculos_device.find((x) => String(x.id_mac) === String(mac));
+        if (v) {
+          v.descricao = seq;
+          v.sequence_em = sequenceEm;
+        }
+      }
+      return sequenceEm;
+    };
+
+    /**
+     * GET Sepioo → usa TODOS os customFields; só altera STATUS no POST.
+     * Também sincroniza descricao na base com SEQUENCE do GET.
+     */
+    const alteraDisplay = async (pdiObj, textStatus, sepiooDataOpt) => {
+      const objectId = oidPdi(pdiObj) || id_pdi;
+      let sepiooData = sepiooDataOpt;
+      if (!sepiooData || !sepiooData.customFields) {
+        sepiooData = await getSepiooObject(objectId);
+      }
+
+      const cfOrigem = (sepiooData && sepiooData.customFields) || {};
+      const cf = Object.assign({}, cfOrigem);
+      const sequenceFromGet = String(cf.SEQUENCE || '').trim();
+
+      if (sequenceFromGet) {
+        const sequenceEm = await atualizarDescricaoComSequenceGet(
+          objectId,
+          sequenceFromGet,
+          pdiObj && pdiObj.id_item
+        );
+        if (pdiObj) {
+          pdiObj.sequence = sequenceFromGet;
+          if (sequenceEm) pdiObj.sequence_em = sequenceEm;
+        }
+      }
+
+      cf.STATUS = textStatus;
+
       const payloadDisplay = {
         objectId: objectId,
         deviceIds: [objectId],
-        customFields: {
-          SEQUENCE: cf.SEQUENCE || pdiObj.sequence || '',
-          PARTNUMBER: cf.PARTNUMBER || '',
-          INSERTION: cf.INSERTION || '',
-          STATUS: textStatus
-        }
+        customFields: cf
       };
 
       console.log('payloadDisplay', payloadDisplay);
@@ -178,38 +235,26 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         status: 'sucesso',
         mensagem: 'Display alterado com sucesso',
         id_conta,
-        id_item: pdiObj.id_item || itemEncontrado._id,
+        id_item: (pdiObj && pdiObj.id_item) || itemEncontrado._id,
         dados: {
           id_pdi: objectId,
           textStatus,
+          sequence: sequenceFromGet || null,
           eventId: responseDisplay.data?.data?.eventId,
           status: responseDisplay.data?.data?.status
         }
       });
-      return responseDisplay.data;
+      if (pdiObj) {
+        pdiObj.customFields = cf;
+      }
+      return { response: responseDisplay.data, sepiooData: sepiooData, sequence: sequenceFromGet };
     };
 
-    const getSepiooObject = async (mac) => {
-      const responseObjectDisplay = await axios.get(
-        url_sepioo_seal + '/sepioo/object/' + mac,
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'Ocp-Apim-Subscription-Key': subscriptionKey
-          }
-        }
-      );
-      return responseObjectDisplay.data || {};
-    };
-
-    /** Se o vínculo clicado não tem SEQUENCE na base, busca na Sepioo e grava. */
+    /** GET Sepioo do clicado, atualiza descricao com SEQUENCE do GET. */
     const syncSequenceVinculoClicado = async () => {
       const vinculos = itemEncontrado.vinculos_device || [];
       const idx = vinculos.findIndex((v) => String(v.id_mac) === String(id_pdi));
       if (idx < 0) return { ok: false, sequence: '' };
-
-      let sequence = String(vinculos[idx].descricao || '').trim();
-      if (sequence) return { ok: true, sequence: sequence, from: 'db' };
 
       let sepiooData = null;
       try {
@@ -219,7 +264,7 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         return { ok: false, sequence: '', erro: e.message };
       }
 
-      sequence = String(
+      const sequence = String(
         (sepiooData.customFields && sepiooData.customFields.SEQUENCE) || ''
       ).trim();
 
@@ -227,43 +272,46 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
         return { ok: false, sequence: '', sepiooData: sepiooData, from: 'sepioo_vazio' };
       }
 
-      const sequenceEm = new Date();
-      await Item.updateOne(
-        { _id: itemEncontrado._id, id_conta, 'vinculos_device.id_mac': id_pdi },
-        { $set: { 'vinculos_device.$.descricao': sequence, 'vinculos_device.$.sequence_em': sequenceEm } }
+      const sequenceEm = await atualizarDescricaoComSequenceGet(
+        id_pdi,
+        sequence,
+        itemEncontrado._id
       );
       vinculos[idx].descricao = sequence;
       vinculos[idx].sequence_em = sequenceEm;
-      return { ok: true, sequence: sequence, sepiooData: sepiooData, from: 'sepioo' };
+      return {
+        ok: true,
+        sequence: sequence,
+        sepiooData: sepiooData,
+        from: 'sepioo',
+        sequence_em: sequenceEm
+      };
     };
+
+    // 3) GET Sepioo do clicado → atualiza descricao com SEQUENCE do GET (fonte da verdade do display)
+    const syncClicado = await syncSequenceVinculoClicado();
+    const sepiooClicadoData = syncClicado.sepiooData || null;
 
     // Item clicado fora da loc esperada da categoria → bloqueia
     console.log('itemClicadoOk', itemClicadoOk);
     if (!itemClicadoOk) {
-      let responseObjectDisplay = null;
-      try {
-        responseObjectDisplay = await getSepiooObject(id_pdi);
-      } catch (e) {
-        console.log('error', e);
-      }
-
       try {
         const pdiClicado = {
           objectId: id_pdi,
-          sequence: String(
+          sequence: String(syncClicado.sequence || '').trim() || String(
             (itemEncontrado.vinculos_device || []).find((v) => String(v.id_mac) === String(id_pdi))?.descricao || ''
           ).trim(),
-          customFields: responseObjectDisplay?.customFields || {},
+          customFields: (sepiooClicadoData && sepiooClicadoData.customFields) || {},
           id_item: itemEncontrado._id,
           localizacao_correta: false,
           checkSequenciamento: 'loc incorreta'
         };
 
-        if (responseObjectDisplay) {
-          await alteraDisplay(pdiClicado, 'LOC_INCORRETO');
+        if (sepiooClicadoData) {
+          await alteraDisplay(pdiClicado, 'LOC_INCORRETO', sepiooClicadoData);
           try { await acionaLed(id_pdi, 'RED'); } catch (e) { /* ignore */ }
           setTimeout(async () => {
-            await alteraDisplay(pdiClicado, 'AGUARDANDO');
+            await alteraDisplay(pdiClicado, 'AGUARDANDO', sepiooClicadoData);
           }, 10000);
         }
 
@@ -278,20 +326,18 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
       }
     }
 
-    // 3) Garante SEQUENCE do PDI clicado na base (1ª etapa / sync sob demanda)
-    const syncClicado = await syncSequenceVinculoClicado();
     if (!syncClicado.ok || !syncClicado.sequence) {
       const pdiSemSeq = {
         objectId: id_pdi,
         id_item: itemEncontrado._id,
-        customFields: (syncClicado.sepiooData && syncClicado.sepiooData.customFields) || {},
+        customFields: (sepiooClicadoData && sepiooClicadoData.customFields) || {},
         checkSequenciamento: 'SEQUENCE ausente'
       };
       try {
-        await alteraDisplay(pdiSemSeq, 'SEQ_AUSENTE');
+        await alteraDisplay(pdiSemSeq, 'SEQ_AUSENTE', sepiooClicadoData);
         await acionaLed(id_pdi, 'RED');
         setTimeout(async () => {
-          await alteraDisplay(pdiSemSeq, 'AGUARDANDO');
+          await alteraDisplay(pdiSemSeq, 'AGUARDANDO', sepiooClicadoData);
         }, 10000);
       } catch (e) { /* ignore */ }
 
@@ -356,16 +402,13 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
 
     const pdiAtual = _objectsPDI[indexPDI];
 
-    // Enriquece customFields do clicado com GET Sepioo (display/LED)
-    try {
-      const sepiooClicado = syncClicado.sepiooData || await getSepiooObject(id_pdi);
-      if (sepiooClicado && sepiooClicado.customFields) {
-        pdiAtual.customFields = Object.assign({}, sepiooClicado.customFields, {
-          SEQUENCE: pdiAtual.sequence || sepiooClicado.customFields.SEQUENCE
-        });
+    // customFields do clicado = GET Sepioo completo (SEQUENCE do device, não sobrescrever com Mongo)
+    if (sepiooClicadoData && sepiooClicadoData.customFields) {
+      pdiAtual.customFields = Object.assign({}, sepiooClicadoData.customFields);
+      const seqGet = String(sepiooClicadoData.customFields.SEQUENCE || '').trim();
+      if (seqGet) {
+        pdiAtual.sequence = seqGet;
       }
-    } catch (e) {
-      console.log('[button] GET Sepioo clicado (display):', e && e.message);
     }
 
     const registrarClick = async (index) => {
@@ -395,9 +438,10 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
 
     if (!sequenciaOk) {
       pdiAtual.responseLed = await acionaLed(pdiAtual.objectId, 'RED');
-      pdiAtual.responseDisplay = await alteraDisplay(pdiAtual, 'SEQ_INCORRETO');
+      const dispErr = await alteraDisplay(pdiAtual, 'SEQ_INCORRETO', sepiooClicadoData);
+      pdiAtual.responseDisplay = dispErr && dispErr.response;
       setTimeout(async () => {
-        await alteraDisplay(pdiAtual, 'AGUARDANDO');
+        await alteraDisplay(pdiAtual, 'AGUARDANDO', sepiooClicadoData);
       }, 10000);
       return res.json({
         ok: false,
@@ -416,7 +460,8 @@ app.post('/x_vw/sepioo/button', async (req, res) => {
 
     pdiAtual.responseLed = await acionaLed(pdiAtual.objectId, 'GREEN');
     setTimeout(async () => {
-      pdiAtual.responseDisplay = await alteraDisplay(pdiAtual, 'OK');
+      const dispOk = await alteraDisplay(pdiAtual, 'OK', sepiooClicadoData);
+      pdiAtual.responseDisplay = dispOk && dispOk.response;
     }, 1000);
 
     return res.json({
