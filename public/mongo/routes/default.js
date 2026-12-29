@@ -412,67 +412,6 @@ module.exports = (app, dbConnection) => {
         }
     });
 
-    app.patch('/_bd_BKP/:collection', async (req, res) => {
-
-        console.log(JSON.stringify(req.body))
-        const collection = require('../models/' + req.params.collection);
-
-        res.header("Access-Control-Allow-Origin", "*");
-
-        try {
-
-            const documento = await collection.findOneAndUpdate({
-                _id: req.body._id
-            }, req.body, {
-                upsert: true,
-                new: true
-            });
-            console.log(documento);
-
-            // Regras específicas para POSIÇÃO
-            if (req.params.collection === 'posicao') {
-                await atualizarPosicaoConcluida(documento);
-                await atualizarStatusItensInventario(documento);
-
-                const Conta = require("../models/conta");
-                const conta = await Conta.findById(documento.id_conta);
-
-                if (conta && conta.id_api && conta.id_api.trim() !== '') {
-                    try {
-                        const url = `${baseUrl}/${conta.id_api
-                            }/${documento._id
-                            }`;
-                        console.log('Chamando API externa:', url);
-
-                        const response = await axios.get(url);
-                        console.log('Retorno API externa:', response.status, JSON.stringify(response.data));
-
-                    } catch (err) {
-                        console.log(err);
-                        let _er = err.response?.data || err.message
-                        console.log(_er.resposta.data.message);
-
-                        req.body.retorno_api = _er.resposta.data.message;
-                        await collection.findOneAndUpdate({
-                            _id: req.body._id
-                        }, req.body, {
-                            upsert: true,
-                            new: true
-                        });
-
-                        console.log('Erro ao chamar API externa:', err.response?.data || err.message);
-                    }
-                }
-            }
-
-            return res.status(200).send(documento);
-        } catch (err) {
-            console.log(err)
-            return res.status(400).send([{
-                error: err
-            }]);
-        }
-    });
 
 
 

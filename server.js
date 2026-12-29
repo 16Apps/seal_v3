@@ -119,9 +119,28 @@ function logPortalStatus(idConta, room, extras) {
   }
 }
 
+function nomeClientSocket(socket) {
+  const q = socket.handshake && socket.handshake.query ? socket.handshake.query : {};
+  const auth = socket.handshake && socket.handshake.auth ? socket.handshake.auth : {};
+  return String(q.client || q.cliente || auth.client || auth.cliente || '').trim();
+}
+
 // Ao conectar
 io.on('connection', (socket) => {
-  console.log('Cliente conectado:', socket.id);
+  const nomeInicial = nomeClientSocket(socket);
+  if (nomeInicial) socket.data.client = nomeInicial;
+
+  console.log('Cliente conectado:', socket.id, socket.data.client || '-');
+
+  socket.on('identificar', (data) => {
+    const nome = String(
+      (data && (data.client || data.cliente || data.nome)) || data || ''
+    ).trim();
+    if (!nome) return;
+    socket.data.client = nome;
+    console.log('Cliente identificado:', socket.id, nome);
+  });
+
 
   // Presence do portal (movimentacao / posicao / ordens): room portal:{id_conta}
   socket.on('portal_join', (data) => {
@@ -315,10 +334,12 @@ app.get('/site', (req, res) => {
 
 // rotas
 require('./public/mongo/routes/default')(app, dbMongo);
+require('./public/mongo/routes/integracao')(app, dbMongo);
 require('./public/mongo/routes/registros')(app, dbMongo);
 require('./public/mongo/routes/tracking')(app, dbMongo);
 require('./public/mongo/routes/images')(app, dbMongo);
 require('./public/mongo/routes/messages')(app, dbMongo);
+require('./public/mongo/routes/socket')(app, dbMongo);
 require('./public/mongo/routes/sepioo')(app, dbMongo);
 require('./public/mongo/routes/relatorios')(app, dbMongo);
 require('./public/mongo/routes/dashboard')(app, dbMongo);
