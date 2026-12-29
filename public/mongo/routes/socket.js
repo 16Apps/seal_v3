@@ -101,6 +101,41 @@ module.exports = (app) => {
     });
   }
 
+  app.get('/socket/camera/gravar', (req, res) => {
+
+    const io = req.app.get('io');
+
+    const tokem = String(req.query.tokem || '')
+        .replace(/[:-]/g, '')
+        .toUpperCase();
+
+    const segundos = Number(req.query.segundos);
+
+    if (!io || !/^[0-9A-F]{12}$/.test(tokem) ||
+        !Number.isInteger(segundos) ||
+        segundos < 1 || segundos > 15) {
+
+        return res.status(400).json({
+            ok: false,
+            erro: 'Parâmetros inválidos'
+        });
+    }
+
+    const dados = {
+        tokem,
+        segundos,
+        id_registro: String(req.query.id_registro || '')
+    };
+
+    io.emit('camera_gravar', dados);
+
+    res.json({
+        ok: true,
+        dados
+    });
+});
+
+
   app.get('/socket/enviar', enviarMensagem);
   app.post('/socket/enviar', enviarMensagem);
 };
