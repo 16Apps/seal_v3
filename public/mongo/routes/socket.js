@@ -15,7 +15,7 @@ module.exports = (app) => {
     const alvo = String(client || '').trim();
     const encontrados = [];
     io.sockets.sockets.forEach((socket) => {
-      const nome = (socket.data && socket.data.client) || '';
+      const nome = socket.data.client || socket.data.sealCameraTokem || '';
       if (socket.id === alvo || nome === alvo) {
         encontrados.push(socket);
       }
@@ -76,8 +76,22 @@ module.exports = (app) => {
     };
 
     destinos.forEach((socket) => {
-      io.to(socket.id).emit('mensagem', payload);
-    });
+
+        if (socket.data.sealCameraTokem) {
+      
+          io.to(socket.id).emit('camera_gravar', {
+            tokem: socket.data.sealCameraTokem,
+            segundos: Number(mensagem),
+            id_registro: String(src.id_registro || '')
+          });
+      
+        } else {
+      
+          io.to(socket.id).emit('mensagem', payload);
+      
+        }
+      
+      });
 
     return res.json({
       ok: true,
