@@ -338,6 +338,7 @@ require('./public/mongo/routes/integracao')(app, dbMongo);
 require('./public/mongo/routes/registros')(app, dbMongo);
 require('./public/mongo/routes/tracking')(app, dbMongo);
 require('./public/mongo/routes/images')(app, dbMongo);
+require('./public/mongo/routes/videos')(app, dbMongo);
 require('./public/mongo/routes/messages')(app, dbMongo);
 require('./public/mongo/routes/socket')(app, dbMongo);
 require('./public/mongo/routes/sepioo')(app, dbMongo);
